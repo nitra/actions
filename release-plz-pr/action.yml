@@ -1,0 +1,446 @@
+name: Release-plz PR
+description: Run release-plz update and maintain a rolling Forgejo pull request with version and changelog bumps.
+
+inputs:
+  token:
+    description: Short-lived Forgejo token authorized to push release branches and manage pull requests.
+    required: false
+    default: ''
+  forgejo-audience:
+    description: Optional Forgejo OIDC audience (u:3:...) used when token is omitted.
+    required: false
+    default: ''
+  server-url:
+    description: Forgejo server URL.
+    required: false
+    default: ${{ github.server_url }}
+  repository:
+    description: Repository in owner/name form.
+    required: false
+    default: ${{ github.repository }}
+  base:
+    description: Pull request base branch.
+    required: false
+    default: main
+  branch:
+    description: Release PR head branch (defaults to release-plz/<base>).
+    required: false
+    default: ''
+  working-directory:
+    description: Working directory containing Cargo.toml and release-plz.toml.
+    required: false
+    default: '.'
+  config:
+    description: Optional path to release-plz config file.
+    required: false
+    default: ''
+  manifest-path:
+    description: Optional path to Cargo.toml.
+    required: false
+    default: ''
+  registry:
+    description: Optional Cargo registry name passed to release-plz update.
+    required: false
+    default: ''
+  package:
+    description: Optional single package passed to release-plz update.
+    required: false
+    default: ''
+  update-deps:
+    description: Pass --update-deps to release-plz update.
+    required: false
+    default: 'false'
+  no-changelog:
+    description: Pass --no-changelog to release-plz update.
+    required: false
+    default: 'false'
+  commit-message:
+    description: Optional commit subject and PR title override.
+    required: false
+    default: ''
+  dry-run:
+    description: Run release-plz update locally without pushing branches or calling the Forgejo PR API.
+    required: false
+    default: 'false'
+  infisical-secret-path:
+    description: Optional Infisical secret path when registry index reads require authentication.
+    required: false
+    default: ''
+  infisical-secret-name:
+    description: Infisical secret name for the registry token.
+    required: false
+    default: KELLNR_TOKEN
+  infisical-identity-id:
+    description: Infisical OIDC identity UUID.
+    required: false
+    default: 7fe58b83-70e0-4dba-9054-b0ab0a3697ef
+  infisical-project-slug:
+    description: Infisical project slug.
+    required: false
+    default: git-7n-ai-runners
+  infisical-env-slug:
+    description: Infisical environment slug.
+    required: false
+    default: prod
+  infisical-domain:
+    description: Infisical server domain.
+    required: false
+    default: https://secret.7n.ai
+  infisical-oidc-audience:
+    description: Optional Infisical OIDC audience (defaults to <server-host>/<repository>).
+    required: false
+    default: ''
+  registry-token-env:
+    description: Target environment variable name for the fetched registry token.
+    required: false
+    default: CARGO_REGISTRIES_CRATES_7N_TOKEN
+
+outputs:
+  has-changes:
+    description: Whether release-plz update produced changes.
+    value: ${{ steps.release-pr.outputs.has-changes }}
+  branch:
+    description: Release PR head branch name.
+    value: ${{ steps.release-pr.outputs.branch }}
+  created:
+    description: Whether a new Forgejo pull request was created.
+    value: ${{ steps.release-pr.outputs.created }}
+  updated:
+    description: Whether an existing Forgejo pull request was updated.
+    value: ${{ steps.release-pr.outputs.updated }}
+  summary:
+    description: Package update summary emitted by release-plz update.
+    value: ${{ steps.release-pr.outputs.summary }}
+  tags:
+    description: Newline-separated expected tags (<package>-v<version>).
+    value: ${{ steps.release-pr.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - id: prep
+      name: Prepare OIDC and Infisical settings
+      shell: sh
+      env:
+        TOKEN: ${{ inputs.token }}
+        FORGEJO_AUDIENCE: ${{ inputs.forgejo-audience }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        INFISICAL_SECRET_PATH: ${{ inputs.infisical-secret-path }}
+        INFISICAL_OIDC_AUDIENCE: ${{ inputs.infisical-oidc-audience }}
+      run: |
+        set -eu
+        need_oidc=false
+        if [ "$DRY_RUN" != true ] && [ -z "$TOKEN" ]; then
+          [ -n "$FORGEJO_AUDIENCE" ] || {
+            echo "release-plz-pr: either token or forgejo-audience is required when dry-run is false." >&2
+            exit 1
+          }
+          need_oidc=true
+        fi
+        need_infisical=false
+        if [ "$DRY_RUN" != true ] && [ -n "$INFISICAL_SECRET_PATH" ]; then
+          need_infisical=true
+        fi
+        aud="$INFISICAL_OIDC_AUDIENCE"
+        if [ -z "$aud" ]; then
+          host="${SERVER_URL#https://}"
+          host="${host#http://}"
+          host="${host%/}"
+          aud="${host}/${REPOSITORY}"
+        fi
+        {
+          printf 'need-oidc-token=%s\n' "$need_oidc"
+          printf 'need-infisical=%s\n' "$need_infisical"
+          printf 'infisical-audience=%s\n' "$aud"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: oidc
+      name: Request Forgejo OIDC token
+      if: steps.prep.outputs.need-oidc-token == 'true'
+      uses: nitra/actions/oidc-token@v1
+      with:
+        audience: ${{ inputs.forgejo-audience }}
+
+    - id: infisical
+      name: Fetch registry token from Infisical
+      if: steps.prep.outputs.need-infisical == 'true'
+      uses: Infisical/secrets-action@v1.0.16
+      with:
+        method: oidc
+        identity-id: ${{ inputs.infisical-identity-id }}
+        oidc-audience: ${{ steps.prep.outputs.infisical-audience }}
+        domain: ${{ inputs.infisical-domain }}
+        project-slug: ${{ inputs.infisical-project-slug }}
+        env-slug: ${{ inputs.infisical-env-slug }}
+        secret-path: ${{ inputs.infisical-secret-path }}
+        secret-name: ${{ inputs.infisical-secret-name }}
+
+    - id: release-pr
+      name: Run release-plz update and create or update Forgejo PR
+      shell: sh
+      env:
+        TOKEN: ${{ inputs.token || steps.oidc.outputs.token }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        BASE: ${{ inputs.base }}
+        BRANCH: ${{ inputs.branch }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CONFIG: ${{ inputs.config }}
+        MANIFEST_PATH: ${{ inputs.manifest-path }}
+        REGISTRY: ${{ inputs.registry }}
+        PACKAGE: ${{ inputs.package }}
+        UPDATE_DEPS: ${{ inputs.update-deps }}
+        NO_CHANGELOG: ${{ inputs.no-changelog }}
+        COMMIT_MESSAGE: ${{ inputs.commit-message }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        INFISICAL_SECRET_PATH: ${{ inputs.infisical-secret-path }}
+        INFISICAL_SECRET_NAME: ${{ inputs.infisical-secret-name }}
+        REGISTRY_TOKEN_ENV: ${{ inputs.registry-token-env }}
+      run: |
+        set -eu
+
+        write_output() {
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
+          fi
+        }
+        write_multiline_output() {
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              printf '%s<<__RPLZ_EOF__\n' "$1"
+              printf '%s\n' "$2"
+              printf '__RPLZ_EOF__\n'
+            } >> "$GITHUB_OUTPUT"
+          fi
+        }
+
+        RELEASE_PLZ_VER=0.5.0
+        ensure_release_plz() {
+          if command -v release-plz >/dev/null 2>&1; then
+            ver="$(release-plz --version 2>/dev/null || true)"
+            if [ "$ver" = "release-plz $RELEASE_PLZ_VER" ]; then
+              return 0
+            fi
+          fi
+          os="$(uname -s)"
+          arch="$(uname -m)"
+          case "$os:$arch" in
+            Linux:x86_64)
+              target='x86_64-unknown-linux-gnu'
+              sum='bcd43702c5372010c6c172d2149e8252f09822ac07a74bf0808919aa04128003'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Linux:aarch64|Linux:arm64)
+              target='aarch64-unknown-linux-gnu'
+              sum='57a2aeb6ed5abae6e635bc935a0bf656d82308c628b40feef528ea4864448487'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Darwin:arm64|Darwin:aarch64)
+              target='aarch64-apple-darwin'
+              sum='3100c8bd6790ca95dec730e9282fb76e73d53fa152754cd172dd8a354413c613'
+              cache_base="${HOME}/Library/Caches/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            *)
+              echo "Unsupported platform for release-plz ${RELEASE_PLZ_VER}: ${os} ${arch}" >&2
+              exit 1
+              ;;
+          esac
+          bin_dir="$cache_base/bin"
+          if [ -x "$bin_dir/release-plz" ] && [ "$("$bin_dir/release-plz" --version 2>/dev/null || true)" = "release-plz $RELEASE_PLZ_VER" ]; then
+            PATH="$bin_dir:$PATH"
+            export PATH
+            return 0
+          fi
+          mkdir -p "$bin_dir"
+          archive="release-plz-${target}.tar.gz"
+          tmp_dl="$(mktemp -d)"
+          curl --fail --location --silent --show-error -o "$tmp_dl/$archive" \
+            "https://github.com/release-plz/release-plz/releases/download/release-plz-v${RELEASE_PLZ_VER}/${archive}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "$sum" "$tmp_dl/$archive" | sha256sum -c - >/dev/null
+          else
+            printf '%s  %s\n' "$sum" "$tmp_dl/$archive" | shasum -a 256 -c - >/dev/null
+          fi
+          tar --extract --gzip --directory "$bin_dir" --file "$tmp_dl/$archive" release-plz
+          chmod 0755 "$bin_dir/release-plz"
+          rm -rf "$tmp_dl"
+          test "$("$bin_dir/release-plz" --version)" = "release-plz $RELEASE_PLZ_VER"
+          PATH="$bin_dir:$PATH"
+          export PATH
+        }
+
+        writable_base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-$PWD}}"
+        cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
+        if { [ -d "$cargo_home_cur" ] && [ ! -w "$cargo_home_cur" ]; } || { [ ! -d "$cargo_home_cur" ] && [ ! -w "$(dirname "$cargo_home_cur")" ]; }; then
+          export CARGO_HOME="$writable_base/.cargo-home"
+          mkdir -p "$CARGO_HOME"
+        fi
+
+        if [ "$DRY_RUN" != true ] && [ -n "$INFISICAL_SECRET_PATH" ]; then
+          printf '%s' "$INFISICAL_SECRET_NAME" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$' || exit 1
+          printf '%s' "$REGISTRY_TOKEN_ENV" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$' || exit 1
+          eval "reg_token=\${${INFISICAL_SECRET_NAME}:-}"
+          [ -n "$reg_token" ] || { echo "Infisical secret $INFISICAL_SECRET_NAME is empty or unset." >&2; exit 1; }
+          eval "export ${REGISTRY_TOKEN_ENV}=\"\$reg_token\""
+        fi
+
+        branch="${BRANCH:-release-plz/$BASE}"
+        git check-ref-format "refs/heads/$branch"
+        git check-ref-format "refs/heads/$BASE"
+        write_output branch "$branch"
+
+        [ -z "$(git status --porcelain)" ] || {
+          echo "Working tree must be clean before running release-plz update." >&2
+          exit 1
+        }
+
+        if [ "$DRY_RUN" != true ]; then
+          [ -n "$TOKEN" ] || { echo "Forgejo token is required when dry-run is false." >&2; exit 1; }
+          api="${SERVER_URL%/}/api/v1/repos/$REPOSITORY/pulls"
+          existing="$(curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" "$api?state=open&limit=100")"
+          count="$(printf '%s' "$existing" | jq --arg branch "$branch" '[.[] | select(.head.ref == $branch)] | length')"
+          [ "$count" -le 1 ] || { echo "More than one open release PR for $branch." >&2; exit 1; }
+          base_commit="$(git rev-parse HEAD)"
+          git fetch origin "refs/heads/$BASE"
+          [ "$base_commit" = "$(git rev-parse FETCH_HEAD)" ] || {
+            echo "Checkout is not the current base branch; rerun on $BASE." >&2
+            exit 1
+          }
+        fi
+
+        ensure_release_plz
+
+        tmp_out="$(mktemp)"
+        trap 'rm -f "$tmp_out"' EXIT
+
+        (
+          cd "$WORKING_DIRECTORY"
+          set -- release-plz update --repo-url "${SERVER_URL%/}/$REPOSITORY" --forge gitea
+          [ -z "$CONFIG" ] || set -- "$@" --config "$CONFIG"
+          [ -z "$MANIFEST_PATH" ] || set -- "$@" --manifest-path "$MANIFEST_PATH"
+          [ -z "$REGISTRY" ] || set -- "$@" --registry "$REGISTRY"
+          [ -z "$PACKAGE" ] || set -- "$@" --package "$PACKAGE"
+          [ "$UPDATE_DEPS" != true ] || set -- "$@" --update-deps
+          [ "$NO_CHANGELOG" != true ] || set -- "$@" --no-changelog
+          "$@"
+        ) > "$tmp_out"
+
+        summary="$(sed -e '/^[[:space:]]*$/d' "$tmp_out")"
+        [ -z "$summary" ] || printf '%s\n' "$summary"
+
+        if [ -z "$(git status --porcelain)" ]; then
+          echo "release-plz update produced no changes."
+          write_output has-changes false
+          write_output created false
+          write_output updated false
+          write_output summary ''
+          write_output tags ''
+          exit 0
+        fi
+
+        tags_summary="$(printf '%s\n' "$summary" | sed -nE 's/^\* `([^`]+)`: [^ ]+ -> ([^ ]+)$/\1-v\2/p')"
+        count_pkgs="$(printf '%s\n' "$tags_summary" | grep -c . || true)"
+
+        if [ -n "$COMMIT_MESSAGE" ]; then
+          subject="$COMMIT_MESSAGE"
+        elif [ "$count_pkgs" -eq 1 ]; then
+          subject="chore(release): $(printf '%s' "$tags_summary")"
+        elif [ "$count_pkgs" -eq 2 ]; then
+          joined="$(printf '%s\n' "$tags_summary" | awk 'NR==1{s=$0} NR>1{s=s", "$0} END{print s}')"
+          subject="chore(release): ${joined}"
+        elif [ "$count_pkgs" -gt 2 ]; then
+          subject="chore(release): release ${count_pkgs} packages"
+        else
+          subject="chore(release): prepare release"
+        fi
+
+        write_output has-changes true
+        write_multiline_output summary "$summary"
+        write_multiline_output tags "$tags_summary"
+
+        if [ "$DRY_RUN" = true ]; then
+          git status --short
+          git diff --stat
+          write_output created false
+          write_output updated false
+          exit 0
+        fi
+
+        git config user.name 'forgejo-actions[bot]'
+        git config user.email 'forgejo-actions[bot]@users.noreply.git.7n.ai'
+
+        check_paths() {
+          while IFS= read -r changed; do
+            [ -n "$changed" ] || continue
+            case "$changed" in
+              Cargo.toml|*/Cargo.toml|Cargo.lock|CHANGELOG.md|*/CHANGELOG.md) ;;
+              *)
+                echo "Unexpected change outside release-plz files: $changed" >&2
+                exit 1
+                ;;
+            esac
+          done
+        }
+
+        git add -A
+        git diff --cached --quiet && { echo "Prepared release files have no staged changes." >&2; exit 1; }
+        git -c core.quotePath=false diff --cached --name-only | check_paths
+        tree="$(git write-tree)"
+
+        previous=''
+        remote_refs="$(git ls-remote --heads origin "refs/heads/$branch")"
+        if [ -n "$remote_refs" ]; then
+          git fetch origin "refs/heads/$branch"
+          previous="$(git rev-parse FETCH_HEAD)"
+          ancestor="$(git merge-base "$base_commit" "$previous")"
+          prev_subject="$(git show -s --format=%s "$previous")"
+          [ "$(git rev-list --count "$ancestor..$previous")" = 1 ] &&
+            [ "$(git show -s --format=%ae "$previous")" = 'forgejo-actions[bot]@users.noreply.git.7n.ai' ] &&
+            case "$prev_subject" in 'chore(release): '*) true ;; *) false ;; esac || {
+              echo "Release branch is not a single automated release commit; refusing to replace it." >&2
+              exit 1
+            }
+          git -c core.quotePath=false diff --name-only "$ancestor" "$previous" | check_paths
+        fi
+
+        pushed=false
+        if [ -n "$previous" ] &&
+          [ "$(git rev-parse "$previous^{tree}")" = "$tree" ] &&
+          [ "$(git rev-parse "$previous^")" = "$base_commit" ] &&
+          [ "$(git show -s --format=%s "$previous")" = "$subject" ]; then
+          echo "Release branch already matches prepared files."
+        else
+          prepared="$(git commit-tree "$tree" -p "$base_commit" -m "$subject")"
+          printf 'Prepared release %s: previous=%s new=%s base=%s\n' "$branch" "$previous" "$prepared" "$base_commit"
+          git -c http.extraHeader="Authorization: Bearer $TOKEN" push \
+            --force-with-lease="refs/heads/$branch:$previous" origin "$prepared:refs/heads/$branch"
+          pushed=true
+        fi
+
+        if [ -n "$summary" ]; then
+          body="$(printf 'Automated release preparation by `release-plz`.\n\n### Releases\n%s\n\nMerging this pull request triggers release creation and publishing.\n' "$summary")"
+        else
+          body='Automated release preparation by `release-plz`. Merging this pull request triggers release creation and publishing.'
+        fi
+
+        if [ "$count" -eq 0 ]; then
+          payload="$(jq -cn --arg title "$subject" --arg head "$branch" --arg base "$BASE" --arg body "$body" '{title:$title,head:$head,base:$base,body:$body}')"
+          curl --fail-with-body --silent --show-error -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "$payload" "$api" >/dev/null
+          write_output created true
+          write_output updated false
+        else
+          pr_number="$(printf '%s' "$existing" | jq -er --arg branch "$branch" '.[] | select(.head.ref == $branch) | .number')"
+          cur_title="$(printf '%s' "$existing" | jq -r --arg branch "$branch" '.[] | select(.head.ref == $branch) | .title // ""')"
+          cur_body="$(printf '%s' "$existing" | jq -r --arg branch "$branch" '.[] | select(.head.ref == $branch) | .body // ""')"
+          if [ "$cur_title" != "$subject" ] || [ "$cur_body" != "$body" ]; then
+            payload="$(jq -cn --arg title "$subject" --arg body "$body" '{title:$title,body:$body}')"
+            curl --fail-with-body --silent --show-error -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "$payload" "$api/$pr_number" >/dev/null
+            write_output created false
+            write_output updated true
+          else
+            write_output created false
+            write_output updated "$pushed"
+          fi
+        fi

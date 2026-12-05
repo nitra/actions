@@ -1,0 +1,311 @@
+name: Rust CI
+description: Run standardized Rust formatting, linting, build checks, and tests with automatic runner toolchain and cache handling.
+
+inputs:
+  working-directory:
+    description: Directory containing Cargo.toml.
+    required: false
+    default: '.'
+  toolchain:
+    description: Rust toolchain version to use (empty keeps the active toolchain).
+    required: false
+    default: '1.100.0'
+  components:
+    description: Space- or comma-separated rustup components to ensure.
+    required: false
+    default: 'rustfmt clippy'
+  targets:
+    description: Space- or comma-separated rustup targets to ensure.
+    required: false
+    default: ''
+  fmt:
+    description: Run cargo fmt --all -- --check.
+    required: false
+    default: 'true'
+  clippy:
+    description: Run cargo clippy.
+    required: false
+    default: 'true'
+  check:
+    description: Run cargo check.
+    required: false
+    default: 'false'
+  build:
+    description: Run cargo build.
+    required: false
+    default: 'false'
+  test:
+    description: Run cargo test.
+    required: false
+    default: 'true'
+  package:
+    description: Optional space-separated Cargo package name(s) passed as -p.
+    required: false
+    default: ''
+  workspace:
+    description: Pass --workspace when package is empty.
+    required: false
+    default: 'true'
+  exclude:
+    description: Optional space-separated Cargo package name(s) passed as --exclude.
+    required: false
+    default: ''
+  all-features:
+    description: Pass --all-features to clippy, check, build, and test.
+    required: false
+    default: 'false'
+  features:
+    description: Optional --features value.
+    required: false
+    default: ''
+  all-targets:
+    description: Pass --all-targets to clippy, check, build, and test.
+    required: false
+    default: 'true'
+  clippy-all-targets:
+    description: Optional override for --all-targets on clippy (true/false).
+    required: false
+    default: ''
+  test-all-targets:
+    description: Optional override for --all-targets on test (true/false).
+    required: false
+    default: ''
+  locked:
+    description: Pass --locked to Cargo commands.
+    required: false
+    default: 'true'
+  clippy-flags:
+    description: Extra flags passed after -- to cargo clippy.
+    required: false
+    default: '-D warnings'
+  test-targets:
+    description: Extra target selector flags passed before -- to cargo test (e.g. --test sdl).
+    required: false
+    default: ''
+  test-args:
+    description: Extra arguments passed after -- to cargo test (e.g. --test-threads=1).
+    required: false
+    default: ''
+  cache-key:
+    description: Cache directory namespace on macOS runners (none/false disables persistent target dir).
+    required: false
+    default: ${{ github.repository }}
+  sccache:
+    description: Enable sccache automatically on macOS runners when available.
+    required: false
+    default: 'true'
+  sccache-cache-size:
+    description: SCCACHE_CACHE_SIZE when sccache is enabled.
+    required: false
+    default: '20G'
+
+runs:
+  using: composite
+  steps:
+    - id: rust-ci
+      name: Run Rust CI
+      shell: sh
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+        RUN_FMT: ${{ inputs.fmt }}
+        RUN_CLIPPY: ${{ inputs.clippy }}
+        RUN_CHECK: ${{ inputs.check }}
+        RUN_BUILD: ${{ inputs.build }}
+        RUN_TEST: ${{ inputs.test }}
+        PACKAGES: ${{ inputs.package }}
+        USE_WORKSPACE: ${{ inputs.workspace }}
+        EXCLUDES: ${{ inputs.exclude }}
+        ALL_FEATURES: ${{ inputs.all-features }}
+        FEATURES: ${{ inputs.features }}
+        ALL_TARGETS: ${{ inputs.all-targets }}
+        CLIPPY_ALL_TARGETS: ${{ inputs.clippy-all-targets }}
+        TEST_ALL_TARGETS: ${{ inputs.test-all-targets }}
+        LOCKED: ${{ inputs.locked }}
+        CLIPPY_FLAGS: ${{ inputs.clippy-flags }}
+        TEST_TARGETS: ${{ inputs.test-targets }}
+        TEST_ARGS: ${{ inputs.test-args }}
+        CACHE_KEY: ${{ inputs.cache-key }}
+        USE_SCCACHE: ${{ inputs.sccache }}
+        SCCACHE_CACHE_SIZE: ${{ inputs.sccache-cache-size }}
+      run: |
+        set -eu
+
+        writable_base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-$PWD}}"
+        norm_list() {
+          printf '%s' "$1" | tr ',;' '  '
+        }
+        is_dir_writable() {
+          if [ -d "$1" ]; then
+            [ -w "$1" ]
+          else
+            parent="$(dirname "$1")"
+            [ -w "$parent" ]
+          fi
+        }
+        export_env() {
+          if [ -n "${GITHUB_ENV:-}" ]; then
+            printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"
+          fi
+        }
+
+        cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
+        if ! is_dir_writable "$cargo_home_cur"; then
+          export CARGO_HOME="$writable_base/.cargo-home"
+          mkdir -p "$CARGO_HOME"
+          export_env CARGO_HOME "$CARGO_HOME"
+        fi
+
+        if [ -n "$TOOLCHAIN" ]; then
+          if ! command -v rustup >/dev/null 2>&1; then
+            rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
+            if ! is_dir_writable "$rustup_home_cur"; then
+              export RUSTUP_HOME="$writable_base/rustup-ci"
+            fi
+            mkdir -p "${RUSTUP_HOME:-$HOME/.rustup}" "${CARGO_HOME:-$HOME/.cargo}"
+            curl --fail --location --silent --show-error https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+            cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+            PATH="$cargo_bin:$PATH"
+            export PATH
+            if [ -n "${GITHUB_PATH:-}" ]; then
+              printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+            fi
+            if [ -n "${RUSTUP_HOME:-}" ]; then
+              export_env RUSTUP_HOME "$RUSTUP_HOME"
+            fi
+          fi
+
+          components_ws="$(norm_list "$COMPONENTS")"
+          targets_ws="$(norm_list "$TARGETS")"
+          need_install=false
+
+          if ! RUSTUP_TOOLCHAIN="$TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+            need_install=true
+          fi
+          if [ "$need_install" = false ] && [ -n "$components_ws" ]; then
+            installed_components="$(rustup component list --installed --toolchain "$TOOLCHAIN" 2>/dev/null || true)"
+            for c in $components_ws; do
+              if ! printf '%s\n' "$installed_components" | grep -Eq "^${c}(-|$)"; then
+                need_install=true
+                break
+              fi
+            done
+          fi
+          if [ "$need_install" = false ] && [ -n "$targets_ws" ]; then
+            installed_targets="$(rustup target list --installed --toolchain "$TOOLCHAIN" 2>/dev/null || true)"
+            for t in $targets_ws; do
+              if ! printf '%s\n' "$installed_targets" | grep -Fxq "$t"; then
+                need_install=true
+                break
+              fi
+            done
+          fi
+
+          if [ "$need_install" = true ]; then
+            rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
+            if ! is_dir_writable "$rustup_home_cur"; then
+              export RUSTUP_HOME="$writable_base/rustup-ci"
+              mkdir -p "$RUSTUP_HOME"
+              export_env RUSTUP_HOME "$RUSTUP_HOME"
+            fi
+            (
+              set -- rustup toolchain install "$TOOLCHAIN" --profile minimal
+              for c in $components_ws; do
+                set -- "$@" --component "$c"
+              done
+              for t in $targets_ws; do
+                set -- "$@" --target "$t"
+              done
+              "$@"
+            )
+          fi
+
+          export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
+          export_env RUSTUP_TOOLCHAIN "$TOOLCHAIN"
+        fi
+
+        if [ "$(uname -s)" = Darwin ]; then
+          if [ -n "$CACHE_KEY" ] && [ "$CACHE_KEY" != false ] && [ "$CACHE_KEY" != none ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then
+            clean_key="$(printf '%s' "$CACHE_KEY" | tr -cs 'A-Za-z0-9._-' '-')"
+            export CARGO_TARGET_DIR="$HOME/Library/Caches/rust-ci/$clean_key/${TOOLCHAIN:-default}"
+            mkdir -p "$CARGO_TARGET_DIR"
+            export_env CARGO_TARGET_DIR "$CARGO_TARGET_DIR"
+          fi
+          if [ "$USE_SCCACHE" = true ] && [ -z "${RUSTC_WRAPPER:-}" ] && command -v sccache >/dev/null 2>&1; then
+            export SCCACHE_DIR="${SCCACHE_DIR:-$HOME/Library/Caches/sccache}"
+            mkdir -p "$SCCACHE_DIR"
+            export SCCACHE_CACHE_SIZE
+            export RUSTC_WRAPPER="$(command -v sccache)"
+            export_env SCCACHE_DIR "$SCCACHE_DIR"
+            export_env SCCACHE_CACHE_SIZE "$SCCACHE_CACHE_SIZE"
+            export_env RUSTC_WRAPPER "$RUSTC_WRAPPER"
+          fi
+        fi
+
+        cd "$WORKING_DIRECTORY"
+
+        run_cargo_step() {
+          subcmd="$1"
+          use_all_targets="$2"
+          extra_before="$3"
+          extra_after="$4"
+          (
+            set -- cargo "$subcmd"
+            if [ -n "$PACKAGES" ]; then
+              for p in $PACKAGES; do
+                set -- "$@" -p "$p"
+              done
+            elif [ "$USE_WORKSPACE" = true ]; then
+              set -- "$@" --workspace
+            fi
+            for e in $EXCLUDES; do
+              set -- "$@" --exclude "$e"
+            done
+            if [ "$ALL_FEATURES" = true ]; then
+              set -- "$@" --all-features
+            elif [ -n "$FEATURES" ]; then
+              set -- "$@" --features "$FEATURES"
+            fi
+            if [ "$use_all_targets" = true ]; then
+              set -- "$@" --all-targets
+            fi
+            if [ "$LOCKED" = true ]; then
+              set -- "$@" --locked
+            fi
+            for f in $extra_before; do
+              set -- "$@" "$f"
+            done
+            if [ -n "$extra_after" ]; then
+              set -- "$@" --
+              for f in $extra_after; do
+                set -- "$@" "$f"
+              done
+            fi
+            printf '==> '
+            printf '%s ' "$@"
+            printf '\n'
+            "$@"
+          )
+        }
+
+        if [ "$RUN_FMT" = true ]; then
+          printf '==> cargo fmt --all -- --check\n'
+          cargo fmt --all -- --check
+        fi
+        if [ "$RUN_CLIPPY" = true ]; then
+          clippy_at="${CLIPPY_ALL_TARGETS:-$ALL_TARGETS}"
+          run_cargo_step clippy "$clippy_at" '' "$CLIPPY_FLAGS"
+        fi
+        if [ "$RUN_CHECK" = true ]; then
+          run_cargo_step check "$ALL_TARGETS" '' ''
+        fi
+        if [ "$RUN_BUILD" = true ]; then
+          run_cargo_step build "$ALL_TARGETS" '' ''
+        fi
+        if [ "$RUN_TEST" = true ]; then
+          test_at="${TEST_ALL_TARGETS:-$ALL_TARGETS}"
+          run_cargo_step test "$test_at" "$TEST_TARGETS" "$TEST_ARGS"
+        fi

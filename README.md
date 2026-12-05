@@ -23,6 +23,53 @@ The calling workflow must enable OIDC and the runner must provide `curl` and
 enable-openid-connect: true
 ```
 
+## Rust CI and `release-plz` actions
+
+| Action | Purpose |
+| --- | --- |
+| `rust-ci` | Standardized `cargo fmt`, `clippy`, `check`, `build`, and `test` with automatic read-only `CARGO_HOME`/`RUSTUP_HOME` handling and macOS `CARGO_TARGET_DIR`/`sccache` caching. |
+| `release-plz-pr` | Run `release-plz update` and maintain a single rolling `release-plz/<base>` Forgejo PR via `--force-with-lease` + API `POST`/`PATCH`. |
+| `release-plz-release` | Run `release-plz release --forge gitea -o json` with Forgejo OIDC and optional Infisical OIDC registry auth, then optionally dispatch a follow-up workflow per created tag. |
+| `rules-oci-publish` | Build/pack a `rules` WASM or JS component, verify with `--dry-run` or publish to `oci.7n.ai` using Forgejo OIDC and `rules-plugin-sdk`. |
+
+### `rust-ci`
+
+```yaml
+- uses: nitra/actions/rust-ci@v1
+  with:
+    targets: wasm32-wasip3
+    all-features: true
+```
+
+### `release-plz-pr` & `release-plz-release`
+
+Both actions download pinned `release-plz` (`0.5.0`) with SHA-256 verification
+when not already installed on the runner. For private registry access, pass
+`infisical-secret-path` (or `registry-auth: true` on `release-plz-release`) to
+fetch the token via `Infisical/secrets-action` + OIDC (`enable-openid-connect: true`).
+
+```yaml
+- uses: nitra/actions/release-plz-pr@v1
+  with:
+    forgejo-audience: ${{ vars.RELEASE_AUDIENCE }}
+
+- id: release
+  uses: nitra/actions/release-plz-release@v1
+  with:
+    forgejo-audience: ${{ vars.RELEASE_AUDIENCE }}
+    registry-auth: true
+    dispatch-workflow: publish.yml
+```
+
+### `rules-oci-publish`
+
+```yaml
+- uses: nitra/actions/rules-oci-publish@v1
+  with:
+    component: dist/lang-js.wasm
+    dry-run: true
+```
+
 ## Release actions
 
 These actions compose a Forgejo release pipeline. They require a runner with

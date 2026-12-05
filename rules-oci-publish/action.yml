@@ -1,0 +1,199 @@
+name: Rules OCI Publish
+description: Build and publish (or dry-run validate) a rules WASM/JS OCI component via rules-plugin-sdk and Forgejo OIDC.
+
+inputs:
+  component:
+    description: Path to built OCI component artifact relative to working-directory (e.g. dist/lang-js.wasm).
+    required: true
+  registry:
+    description: OCI registry hostname.
+    required: false
+    default: oci.7n.ai
+  audience:
+    description: OIDC audience requested for publishing.
+    required: false
+    default: oci.7n.ai
+  oci-token:
+    description: Optional pre-minted OCI OIDC token (if empty and dry-run is false, fetched via oidc-token@v1).
+    required: false
+    default: ''
+  toolchain:
+    description: Rust toolchain version to ensure (empty skips Rust setup).
+    required: false
+    default: '1.100.0'
+  targets:
+    description: Space- or comma-separated rustup targets to ensure.
+    required: false
+    default: wasm32-wasip3
+  sdk-index:
+    description: Cargo registry sparse index URL for rules-plugin-sdk.
+    required: false
+    default: sparse+https://crates.7n.ai/api/v1/crates/
+  sdk-version:
+    description: Optional rules-plugin-sdk version constraint passed to cargo install.
+    required: false
+    default: ''
+  pack-command:
+    description: Command executed in working-directory to build/pack the component (empty skips).
+    required: false
+    default: bash scripts/pack.sh
+  working-directory:
+    description: Working directory containing scripts/pack.sh and component output.
+    required: false
+    default: '.'
+  dry-run:
+    description: Pass --dry-run to rules-plugin-sdk publish and skip OIDC token minting.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - id: prep
+      name: Prepare OIDC check
+      shell: sh
+      env:
+        OCI_TOKEN_INPUT: ${{ inputs.oci-token }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -eu
+        need_oidc=false
+        if [ "$DRY_RUN" != true ] && [ -z "$OCI_TOKEN_INPUT" ]; then
+          need_oidc=true
+        fi
+        printf 'need-oidc=%s\n' "$need_oidc" >> "$GITHUB_OUTPUT"
+
+    - id: oidc
+      name: Request OCI OIDC token
+      if: steps.prep.outputs.need-oidc == 'true'
+      uses: nitra/actions/oidc-token@v1
+      with:
+        audience: ${{ inputs.audience }}
+
+    - id: publish
+      name: Build, verify, and publish OCI component
+      shell: sh
+      env:
+        COMPONENT: ${{ inputs.component }}
+        REGISTRY: ${{ inputs.registry }}
+        OCI_TOKEN_VALUE: ${{ inputs.oci-token || steps.oidc.outputs.token }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        TARGETS: ${{ inputs.targets }}
+        SDK_INDEX: ${{ inputs.sdk-index }}
+        SDK_VERSION: ${{ inputs.sdk-version }}
+        PACK_COMMAND: ${{ inputs.pack-command }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -eu
+
+        writable_base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-$PWD}}"
+        is_dir_writable() {
+          if [ -d "$1" ]; then
+            [ -w "$1" ]
+          else
+            [ -w "$(dirname "$1")" ]
+          fi
+        }
+        export_env() {
+          if [ -n "${GITHUB_ENV:-}" ]; then
+            printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"
+          fi
+        }
+
+        cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
+        if ! is_dir_writable "$cargo_home_cur"; then
+          export CARGO_HOME="$writable_base/.cargo-home"
+          mkdir -p "$CARGO_HOME"
+          export_env CARGO_HOME "$CARGO_HOME"
+        fi
+
+        if [ -n "$TOOLCHAIN" ]; then
+          if ! command -v rustup >/dev/null 2>&1; then
+            rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
+            if ! is_dir_writable "$rustup_home_cur"; then
+              export RUSTUP_HOME="$writable_base/rustup-ci"
+            fi
+            mkdir -p "${RUSTUP_HOME:-$HOME/.rustup}" "${CARGO_HOME:-$HOME/.cargo}"
+            curl --fail --location --silent --show-error https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+            cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+            PATH="$cargo_bin:$PATH"
+            export PATH
+            if [ -n "${GITHUB_PATH:-}" ]; then
+              printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+            fi
+            if [ -n "${RUSTUP_HOME:-}" ]; then
+              export_env RUSTUP_HOME "$RUSTUP_HOME"
+            fi
+          fi
+
+          targets_ws="$(printf '%s' "$TARGETS" | tr ',;' '  ')"
+          need_install=false
+          if ! RUSTUP_TOOLCHAIN="$TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+            need_install=true
+          elif [ -n "$targets_ws" ]; then
+            installed_targets="$(rustup target list --installed --toolchain "$TOOLCHAIN" 2>/dev/null || true)"
+            for t in $targets_ws; do
+              if ! printf '%s\n' "$installed_targets" | grep -Fxq "$t"; then
+                need_install=true
+                break
+              fi
+            done
+          fi
+          if [ "$need_install" = true ]; then
+            rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
+            if ! is_dir_writable "$rustup_home_cur"; then
+              export RUSTUP_HOME="$writable_base/rustup-ci"
+              mkdir -p "$RUSTUP_HOME"
+              export_env RUSTUP_HOME "$RUSTUP_HOME"
+            fi
+            (
+              set -- rustup toolchain install "$TOOLCHAIN" --profile minimal
+              for t in $targets_ws; do
+                set -- "$@" --target "$t"
+              done
+              "$@"
+            )
+          fi
+          export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
+          export_env RUSTUP_TOOLCHAIN "$TOOLCHAIN"
+        fi
+
+        install_sdk=true
+        if command -v rules-plugin-sdk >/dev/null 2>&1; then
+          if [ -z "$SDK_VERSION" ]; then
+            install_sdk=false
+          else
+            cur_ver="$(rules-plugin-sdk --version 2>/dev/null | awk '{print $NF}' || true)"
+            [ "$cur_ver" != "$SDK_VERSION" ] || install_sdk=false
+          fi
+        fi
+
+        if [ "$install_sdk" = true ]; then
+          sdk_root="$writable_base/plugin-sdk"
+          (
+            set -- cargo install --index "$SDK_INDEX" rules-plugin-sdk --locked --root "$sdk_root"
+            [ -z "$SDK_VERSION" ] || set -- "$@" --version "$SDK_VERSION"
+            "$@"
+          )
+          PATH="$sdk_root/bin:$PATH"
+          export PATH
+          if [ -n "${GITHUB_PATH:-}" ]; then
+            printf '%s\n' "$sdk_root/bin" >> "$GITHUB_PATH"
+          fi
+        fi
+
+        cd "$WORKING_DIRECTORY"
+        if [ -n "$PACK_COMMAND" ]; then
+          sh -eu -c "$PACK_COMMAND"
+        fi
+        test -f "$COMPONENT"
+
+        if [ "$DRY_RUN" = true ]; then
+          rules-plugin-sdk publish --registry "$REGISTRY" --component "$COMPONENT" --dry-run
+        else
+          [ -n "$OCI_TOKEN_VALUE" ] || { echo "OCI_TOKEN is required when dry-run is false." >&2; exit 1; }
+          export OCI_TOKEN="$OCI_TOKEN_VALUE"
+          rules-plugin-sdk publish --registry "$REGISTRY" --component "$COMPONENT"
+        fi
