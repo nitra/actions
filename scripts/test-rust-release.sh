@@ -158,6 +158,54 @@ chmod 755 "$test_dir/ro-cargo" "$test_dir/ro-rustup"
 grep -Fq "CARGO_HOME=$test_dir/ro-temp/.cargo-home" "$ro_env"
 ! grep -Fq 'rustup toolchain install' "$rust_log"
 
+# Verify partially writable RUSTUP_HOME (writable top dir, read-only toolchain bin) redirects to runner temp.
+mkdir -p "$test_dir/partial-rustup/toolchains/1.100.0-aarch64-unknown-linux-gnu/bin" "$test_dir/partial-rustup/tmp"
+chmod 555 "$test_dir/partial-rustup/toolchains/1.100.0-aarch64-unknown-linux-gnu/bin"
+partial_env="$test_dir/partial.env"
+: > "$partial_env"
+: > "$rust_log"
+(
+  cd "$ci_work"
+  HOME="$test_dir/home" \
+  RUNNER_TEMP="$test_dir/partial-temp" \
+  GITHUB_ENV="$partial_env" \
+  GITHUB_PATH="$test_dir/github.path" \
+  CARGO_HOME="$test_dir/ro-cargo" \
+  RUSTUP_HOME="$test_dir/partial-rustup" \
+  RUST_LOG="$rust_log" \
+  MOCK_COMPONENTS="" \
+  MOCK_TARGETS="" \
+  WORKING_DIRECTORY="." \
+  TOOLCHAIN="1.100.0" \
+  COMPONENTS="rustfmt clippy" \
+  TARGETS="" \
+  RUN_FMT="true" \
+  RUN_CLIPPY="false" \
+  RUN_CHECK="false" \
+  RUN_BUILD="false" \
+  RUN_TEST="false" \
+  PACKAGES="" \
+  USE_WORKSPACE="true" \
+  EXCLUDES="" \
+  ALL_FEATURES="false" \
+  FEATURES="" \
+  ALL_TARGETS="true" \
+  CLIPPY_ALL_TARGETS="" \
+  TEST_ALL_TARGETS="" \
+  LOCKED="true" \
+  CLIPPY_FLAGS="" \
+  TEST_TARGETS="" \
+  TEST_ARGS="" \
+  CACHE_KEY="none" \
+  USE_SCCACHE="false" \
+  SCCACHE_CACHE_SIZE="20G" \
+  PATH="$mock_rust_bin:/usr/bin:/bin" \
+  sh -c "$rust_ci_script"
+)
+chmod 755 "$test_dir/partial-rustup/toolchains/1.100.0-aarch64-unknown-linux-gnu/bin"
+grep -Fq "RUSTUP_HOME=$test_dir/partial-temp/rustup-ci" "$partial_env"
+grep -Fq 'rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy' "$rust_log"
+
 # --- 2. release-plz-pr tests ---
 rplz_pr_prep="$(read_step "$root/release-plz-pr/action.yml" prep)"
 rplz_pr_run="$(read_step "$root/release-plz-pr/action.yml" release-pr)"

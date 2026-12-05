@@ -273,7 +273,18 @@ runs:
 
         writable_base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-$PWD}}"
         cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
+        need_cargo_redirect=false
         if { [ -d "$cargo_home_cur" ] && [ ! -w "$cargo_home_cur" ]; } || { [ ! -d "$cargo_home_cur" ] && [ ! -w "$(dirname "$cargo_home_cur")" ]; }; then
+          need_cargo_redirect=true
+        else
+          for sub in bin registry; do
+            if [ -d "$cargo_home_cur/$sub" ] && [ ! -w "$cargo_home_cur/$sub" ]; then
+              need_cargo_redirect=true
+              break
+            fi
+          done
+        fi
+        if [ "$need_cargo_redirect" = true ]; then
           export CARGO_HOME="$writable_base/.cargo-home"
           mkdir -p "$CARGO_HOME"
         fi

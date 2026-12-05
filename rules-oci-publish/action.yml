@@ -95,6 +95,45 @@ runs:
             [ -w "$(dirname "$1")" ]
           fi
         }
+        is_cargo_writable() {
+          dir="$1"
+          is_dir_writable "$dir" || return 1
+          for sub in bin registry; do
+            if [ -d "$dir/$sub" ] && ! is_dir_writable "$dir/$sub"; then
+              return 1
+            fi
+          done
+          return 0
+        }
+        is_rustup_writable() {
+          dir="$1"
+          is_dir_writable "$dir" || return 1
+          if [ -d "$dir/toolchains" ]; then
+            is_dir_writable "$dir/toolchains" || return 1
+            for tc_dir in "$dir/toolchains/${TOOLCHAIN}"*; do
+              [ -e "$tc_dir" ] || continue
+              is_dir_writable "$tc_dir" || return 1
+              for sub in bin lib lib/rustlib; do
+                if [ -d "$tc_dir/$sub" ]; then
+                  is_dir_writable "$tc_dir/$sub" || return 1
+                fi
+              done
+              if [ -d "$tc_dir/bin" ]; then
+                probe_tmp="$dir/tmp/.rust-ci-probe-$$"
+                probe_dst="$tc_dir/bin/.rust-ci-probe-$$"
+                if mkdir -p "$dir/tmp" 2>/dev/null \
+                   && : > "$probe_tmp" 2>/dev/null \
+                   && mv "$probe_tmp" "$probe_dst" 2>/dev/null; then
+                  rm -f "$probe_dst"
+                else
+                  rm -f "$probe_tmp" "$probe_dst" 2>/dev/null || true
+                  return 1
+                fi
+              fi
+            done
+          fi
+          return 0
+        }
         export_env() {
           if [ -n "${GITHUB_ENV:-}" ]; then
             printf '%s=%s\n' "$1" "$2" >> "$GITHUB_ENV"
@@ -102,7 +141,7 @@ runs:
         }
 
         cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
-        if ! is_dir_writable "$cargo_home_cur"; then
+        if ! is_cargo_writable "$cargo_home_cur"; then
           export CARGO_HOME="$writable_base/.cargo-home"
           mkdir -p "$CARGO_HOME"
           export_env CARGO_HOME "$CARGO_HOME"
@@ -111,7 +150,7 @@ runs:
         if [ -n "$TOOLCHAIN" ]; then
           if ! command -v rustup >/dev/null 2>&1; then
             rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
-            if ! is_dir_writable "$rustup_home_cur"; then
+            if ! is_rustup_writable "$rustup_home_cur"; then
               export RUSTUP_HOME="$writable_base/rustup-ci"
             fi
             mkdir -p "${RUSTUP_HOME:-$HOME/.rustup}" "${CARGO_HOME:-$HOME/.cargo}"
@@ -143,7 +182,7 @@ runs:
           fi
           if [ "$need_install" = true ]; then
             rustup_home_cur="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}"
-            if ! is_dir_writable "$rustup_home_cur"; then
+            if ! is_rustup_writable "$rustup_home_cur"; then
               export RUSTUP_HOME="$writable_base/rustup-ci"
               mkdir -p "$RUSTUP_HOME"
               export_env RUSTUP_HOME "$RUSTUP_HOME"
