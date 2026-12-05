@@ -1,0 +1,331 @@
+name: Release-plz Release
+description: Run release-plz release with Forgejo OIDC and optional Infisical registry auth, and optionally dispatch follow-up workflows per created tag.
+
+inputs:
+  token:
+    description: Short-lived Forgejo token authorized to create tags, releases, and optionally dispatch workflows.
+    required: false
+    default: ''
+  forgejo-audience:
+    description: Optional Forgejo OIDC audience (u:3:...) used when token is omitted.
+    required: false
+    default: ''
+  dispatch-token:
+    description: Optional separate Forgejo token used for workflow dispatch (defaults to token).
+    required: false
+    default: ''
+  server-url:
+    description: Forgejo server URL.
+    required: false
+    default: ${{ github.server_url }}
+  repository:
+    description: Repository in owner/name form.
+    required: false
+    default: ${{ github.repository }}
+  working-directory:
+    description: Working directory containing Cargo.toml and release-plz.toml.
+    required: false
+    default: '.'
+  config:
+    description: Optional path to release-plz config file.
+    required: false
+    default: ''
+  manifest-path:
+    description: Optional path to Cargo.toml.
+    required: false
+    default: ''
+  registry:
+    description: Optional Cargo registry name passed to release-plz release.
+    required: false
+    default: ''
+  no-verify:
+    description: Pass --no-verify to release-plz release.
+    required: false
+    default: 'false'
+  allow-dirty:
+    description: Pass --allow-dirty to release-plz release.
+    required: false
+    default: 'false'
+  dry-run:
+    description: Pass --dry-run to release-plz release and skip Infisical and workflow dispatches.
+    required: false
+    default: 'false'
+  dispatch-workflow:
+    description: Optional Forgejo workflow filename or ID to dispatch at each newly created tag.
+    required: false
+    default: ''
+  registry-auth:
+    description: Fetch registry publish token from Infisical via OIDC.
+    required: false
+    default: 'false'
+  infisical-secret-path:
+    description: Infisical secret path when registry-auth is true.
+    required: false
+    default: /kellnr
+  infisical-secret-name:
+    description: Infisical secret name when registry-auth is true.
+    required: false
+    default: KELLNR_TOKEN
+  infisical-identity-id:
+    description: Infisical OIDC identity UUID.
+    required: false
+    default: 7fe58b83-70e0-4dba-9054-b0ab0a3697ef
+  infisical-project-slug:
+    description: Infisical project slug.
+    required: false
+    default: git-7n-ai-runners
+  infisical-env-slug:
+    description: Infisical environment slug.
+    required: false
+    default: prod
+  infisical-domain:
+    description: Infisical server domain.
+    required: false
+    default: https://secret.7n.ai
+  infisical-oidc-audience:
+    description: Optional Infisical OIDC audience (defaults to <server-host>/<repository>).
+    required: false
+    default: ''
+  registry-token-env:
+    description: Target environment variable name for the fetched registry token.
+    required: false
+    default: CARGO_REGISTRIES_CRATES_7N_TOKEN
+
+outputs:
+  released:
+    description: Whether one or more packages were released.
+    value: ${{ steps.release.outputs.released }}
+  releases:
+    description: Compact JSON object returned by release-plz release -o json.
+    value: ${{ steps.release.outputs.releases }}
+  tags:
+    description: Newline-separated tags created by release-plz release.
+    value: ${{ steps.release.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - id: prep
+      name: Prepare OIDC and Infisical settings
+      shell: sh
+      env:
+        TOKEN: ${{ inputs.token }}
+        FORGEJO_AUDIENCE: ${{ inputs.forgejo-audience }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        REGISTRY_AUTH: ${{ inputs.registry-auth }}
+        INFISICAL_OIDC_AUDIENCE: ${{ inputs.infisical-oidc-audience }}
+      run: |
+        set -eu
+        need_oidc=false
+        if [ "$DRY_RUN" != true ] && [ -z "$TOKEN" ]; then
+          [ -n "$FORGEJO_AUDIENCE" ] || {
+            echo "release-plz-release: either token or forgejo-audience is required when dry-run is false." >&2
+            exit 1
+          }
+          need_oidc=true
+        fi
+        need_infisical=false
+        if [ "$DRY_RUN" != true ] && [ "$REGISTRY_AUTH" = true ]; then
+          need_infisical=true
+        fi
+        aud="$INFISICAL_OIDC_AUDIENCE"
+        if [ -z "$aud" ]; then
+          host="${SERVER_URL#https://}"
+          host="${host#http://}"
+          host="${host%/}"
+          aud="${host}/${REPOSITORY}"
+        fi
+        {
+          printf 'need-oidc-token=%s\n' "$need_oidc"
+          printf 'need-infisical=%s\n' "$need_infisical"
+          printf 'infisical-audience=%s\n' "$aud"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: oidc
+      name: Request Forgejo OIDC token
+      if: steps.prep.outputs.need-oidc-token == 'true'
+      uses: nitra/actions/oidc-token@v1
+      with:
+        audience: ${{ inputs.forgejo-audience }}
+
+    - id: infisical
+      name: Fetch registry token from Infisical
+      if: steps.prep.outputs.need-infisical == 'true'
+      uses: Infisical/secrets-action@v1.0.16
+      with:
+        method: oidc
+        identity-id: ${{ inputs.infisical-identity-id }}
+        oidc-audience: ${{ steps.prep.outputs.infisical-audience }}
+        domain: ${{ inputs.infisical-domain }}
+        project-slug: ${{ inputs.infisical-project-slug }}
+        env-slug: ${{ inputs.infisical-env-slug }}
+        secret-path: ${{ inputs.infisical-secret-path }}
+        secret-name: ${{ inputs.infisical-secret-name }}
+
+    - id: release
+      name: Run release-plz release and dispatch tag workflows
+      shell: sh
+      env:
+        TOKEN: ${{ inputs.token || steps.oidc.outputs.token }}
+        DISPATCH_TOKEN: ${{ inputs.dispatch-token }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CONFIG: ${{ inputs.config }}
+        MANIFEST_PATH: ${{ inputs.manifest-path }}
+        REGISTRY: ${{ inputs.registry }}
+        NO_VERIFY: ${{ inputs.no-verify }}
+        ALLOW_DIRTY: ${{ inputs.allow-dirty }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        DISPATCH_WORKFLOW: ${{ inputs.dispatch-workflow }}
+        REGISTRY_AUTH: ${{ inputs.registry-auth }}
+        INFISICAL_SECRET_NAME: ${{ inputs.infisical-secret-name }}
+        REGISTRY_TOKEN_ENV: ${{ inputs.registry-token-env }}
+      run: |
+        set -eu
+
+        write_output() {
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
+          fi
+        }
+        write_multiline_output() {
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              printf '%s<<__RPLZ_EOF__\n' "$1"
+              printf '%s\n' "$2"
+              printf '__RPLZ_EOF__\n'
+            } >> "$GITHUB_OUTPUT"
+          fi
+        }
+
+        RELEASE_PLZ_VER=0.5.0
+        ensure_release_plz() {
+          if command -v release-plz >/dev/null 2>&1; then
+            ver="$(release-plz --version 2>/dev/null || true)"
+            if [ "$ver" = "release-plz $RELEASE_PLZ_VER" ]; then
+              return 0
+            fi
+          fi
+          os="$(uname -s)"
+          arch="$(uname -m)"
+          case "$os:$arch" in
+            Linux:x86_64)
+              target='x86_64-unknown-linux-gnu'
+              sum='bcd43702c5372010c6c172d2149e8252f09822ac07a74bf0808919aa04128003'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Linux:aarch64|Linux:arm64)
+              target='aarch64-unknown-linux-gnu'
+              sum='57a2aeb6ed5abae6e635bc935a0bf656d82308c628b40feef528ea4864448487'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Darwin:arm64|Darwin:aarch64)
+              target='aarch64-apple-darwin'
+              sum='3100c8bd6790ca95dec730e9282fb76e73d53fa152754cd172dd8a354413c613'
+              cache_base="${HOME}/Library/Caches/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            *)
+              echo "Unsupported platform for release-plz ${RELEASE_PLZ_VER}: ${os} ${arch}" >&2
+              exit 1
+              ;;
+          esac
+          bin_dir="$cache_base/bin"
+          if [ -x "$bin_dir/release-plz" ] && [ "$("$bin_dir/release-plz" --version 2>/dev/null || true)" = "release-plz $RELEASE_PLZ_VER" ]; then
+            PATH="$bin_dir:$PATH"
+            export PATH
+            return 0
+          fi
+          mkdir -p "$bin_dir"
+          archive="release-plz-${target}.tar.gz"
+          tmp_dl="$(mktemp -d)"
+          curl --fail --location --silent --show-error -o "$tmp_dl/$archive" \
+            "https://github.com/release-plz/release-plz/releases/download/release-plz-v${RELEASE_PLZ_VER}/${archive}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "$sum" "$tmp_dl/$archive" | sha256sum -c - >/dev/null
+          else
+            printf '%s  %s\n' "$sum" "$tmp_dl/$archive" | shasum -a 256 -c - >/dev/null
+          fi
+          tar --extract --gzip --directory "$bin_dir" --file "$tmp_dl/$archive" release-plz
+          chmod 0755 "$bin_dir/release-plz"
+          rm -rf "$tmp_dl"
+          test "$("$bin_dir/release-plz" --version)" = "release-plz $RELEASE_PLZ_VER"
+          PATH="$bin_dir:$PATH"
+          export PATH
+        }
+
+        writable_base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-$PWD}}"
+        cargo_home_cur="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
+        if { [ -d "$cargo_home_cur" ] && [ ! -w "$cargo_home_cur" ]; } || { [ ! -d "$cargo_home_cur" ] && [ ! -w "$(dirname "$cargo_home_cur")" ]; }; then
+          export CARGO_HOME="$writable_base/.cargo-home"
+          mkdir -p "$CARGO_HOME"
+        fi
+
+        if [ "$DRY_RUN" != true ]; then
+          [ -n "$TOKEN" ] || { echo "Forgejo token is required when dry-run is false." >&2; exit 1; }
+          if [ "$REGISTRY_AUTH" = true ]; then
+            printf '%s' "$INFISICAL_SECRET_NAME" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$' || exit 1
+            printf '%s' "$REGISTRY_TOKEN_ENV" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$' || exit 1
+            eval "reg_token=\${${INFISICAL_SECRET_NAME}:-}"
+            [ -n "$reg_token" ] || { echo "Infisical secret $INFISICAL_SECRET_NAME is empty or unset." >&2; exit 1; }
+            eval "export ${REGISTRY_TOKEN_ENV}=\"\$reg_token\""
+          fi
+        fi
+
+        ensure_release_plz
+
+        tmp_json="$(mktemp)"
+        trap 'rm -f "$tmp_json"' EXIT
+
+        (
+          cd "$WORKING_DIRECTORY"
+          set -- release-plz release --forge gitea --repo-url "${SERVER_URL%/}/$REPOSITORY" -o json
+          if [ -n "$TOKEN" ]; then
+            set -- "$@" --git-token "$TOKEN"
+          fi
+          [ -z "$CONFIG" ] || set -- "$@" --config "$CONFIG"
+          [ -z "$MANIFEST_PATH" ] || set -- "$@" --manifest-path "$MANIFEST_PATH"
+          [ -z "$REGISTRY" ] || set -- "$@" --registry "$REGISTRY"
+          [ "$NO_VERIFY" != true ] || set -- "$@" --no-verify
+          [ "$ALLOW_DIRTY" != true ] || set -- "$@" --allow-dirty
+          [ "$DRY_RUN" != true ] || set -- "$@" --dry-run
+          "$@"
+        ) > "$tmp_json"
+
+        raw_json="$(tr -d '\r' < "$tmp_json" | sed -e '/^[[:space:]]*$/d')"
+        if [ -z "$raw_json" ]; then
+          compact='{"releases":[]}'
+        else
+          compact="$(printf '%s' "$raw_json" | jq -ce '{releases: (.releases // [])}')"
+        fi
+
+        count="$(printf '%s' "$compact" | jq -r '.releases | length')"
+        if [ "$count" -gt 0 ]; then
+          released=true
+          tags="$(printf '%s' "$compact" | jq -r '.releases[].tag')"
+        else
+          released=false
+          tags=''
+        fi
+
+        write_output released "$released"
+        write_output releases "$compact"
+        write_multiline_output tags "$tags"
+        printf 'release-plz releases: %s\n' "$compact"
+
+        if [ "$DRY_RUN" != true ] && [ "$released" = true ] && [ -n "$DISPATCH_WORKFLOW" ]; then
+          dtoken="${DISPATCH_TOKEN:-$TOKEN}"
+          api="${SERVER_URL%/}/api/v1/repos/$REPOSITORY/actions/workflows/$DISPATCH_WORKFLOW/dispatches"
+          printf '%s\n' "$tags" | while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            payload="$(jq -cn --arg ref "$tag" '{ref: $ref}')"
+            printf 'Dispatching %s at %s\n' "$DISPATCH_WORKFLOW" "$tag"
+            curl --fail-with-body --silent --show-error -X POST \
+              -H "Authorization: Bearer $dtoken" \
+              -H 'Content-Type: application/json' \
+              --data "$payload" \
+              "$api"
+          done
+        fi
