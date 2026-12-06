@@ -26,6 +26,10 @@ inputs:
     description: Release PR head branch (defaults to release-plz/<base>).
     required: false
     default: ''
+  toolchain:
+    description: Rust toolchain used by release-plz and Cargo metadata.
+    required: false
+    default: '1.100.0'
   working-directory:
     description: Working directory containing Cargo.toml and release-plz.toml.
     required: false
@@ -118,6 +122,17 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Prepare Rust toolchain
+      uses: nitra/actions/rust-ci@v1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ''
+        fmt: 'false'
+        clippy: 'false'
+        test: 'false'
+        cache-key: 'none'
+        sccache: 'false'
+
     - id: prep
       name: Prepare OIDC and Infisical settings
       shell: sh
