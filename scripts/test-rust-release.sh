@@ -276,7 +276,23 @@ else
   printf '{}'
 fi
 EOF
-chmod +x "$pr_mock_bin/release-plz" "$pr_mock_bin/curl"
+# Verify all Git network commands receive the token through ephemeral Git
+# config. The test remote is local, so no HTTP server or real token is needed.
+cat > "$pr_mock_bin/git" <<'EOF'
+#!/bin/sh
+set -eu
+case "${1:-}" in
+  fetch|ls-remote|push)
+    test "${GIT_CONFIG_COUNT:-}" = 1
+    test "${GIT_CONFIG_KEY_0:-}" = 'http.https://git.7n.ai/.extraheader'
+    test "${GIT_CONFIG_VALUE_0:-}" = 'Authorization: Bearer dummy'
+    printf '%s\n' "$1" >> "$GIT_AUTH_LOG"
+    ;;
+esac
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$pr_mock_bin/release-plz" "$pr_mock_bin/curl" "$pr_mock_bin/git"
+real_git="$(command -v git)"
 
 init_rplz_repo() {
   repo="$test_dir/$1"
@@ -331,6 +347,8 @@ run_pr_action() {
     EXISTING_PRS="$existing_prs" \
     CURL_LOG="$meta/curl.log" \
     RPLZ_LOG="$meta/rplz.log" \
+    GIT_AUTH_LOG="$meta/git-auth.log" \
+    REAL_GIT="$real_git" \
     PATH="$pr_mock_bin:$PATH" \
     sh -c "$rplz_pr_run"
   )
@@ -358,6 +376,9 @@ run_pr_action pr-flow one '[]'
 grep -Fx 'has-changes=true' "$test_dir/pr-flow.meta/out"
 grep -Fx 'created=true' "$test_dir/pr-flow.meta/out"
 grep -Fq 'POST https://git.7n.ai/api/v1/repos/owner/repo/pulls ' "$test_dir/pr-flow.meta/curl.log"
+grep -Fxq fetch "$test_dir/pr-flow.meta/git-auth.log"
+grep -Fxq ls-remote "$test_dir/pr-flow.meta/git-auth.log"
+grep -Fxq push "$test_dir/pr-flow.meta/git-auth.log"
 first_head="$(git --git-dir="$test_dir/pr-flow.remote.git" rev-parse refs/heads/release-plz/main)"
 test "$(git -C "$test_dir/pr-flow" show -s --format=%s "$first_head")" = 'chore(release): pkg-a-v0.1.1'
 

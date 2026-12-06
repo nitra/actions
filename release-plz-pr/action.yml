@@ -297,6 +297,16 @@ runs:
           eval "export ${REGISTRY_TOKEN_ENV}=\"\$reg_token\""
         fi
 
+        # Checkout may deliberately avoid persisting credentials. Supply the
+        # short-lived token to every network Git command without writing it to
+        # the repository config or placing it in the command arguments.
+        authenticated_git() (
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${SERVER_URL%/}/.extraheader"
+          export GIT_CONFIG_VALUE_0="Authorization: Bearer $TOKEN"
+          git "$@"
+        )
+
         branch="${BRANCH:-release-plz/$BASE}"
         git check-ref-format "refs/heads/$branch"
         git check-ref-format "refs/heads/$BASE"
@@ -314,7 +324,7 @@ runs:
           count="$(printf '%s' "$existing" | jq --arg branch "$branch" '[.[] | select(.head.ref == $branch)] | length')"
           [ "$count" -le 1 ] || { echo "More than one open release PR for $branch." >&2; exit 1; }
           base_commit="$(git rev-parse HEAD)"
-          git fetch origin "refs/heads/$BASE"
+          authenticated_git fetch origin "refs/heads/$BASE"
           [ "$base_commit" = "$(git rev-parse FETCH_HEAD)" ] || {
             echo "Checkout is not the current base branch; rerun on $BASE." >&2
             exit 1
@@ -401,9 +411,9 @@ runs:
         tree="$(git write-tree)"
 
         previous=''
-        remote_refs="$(git ls-remote --heads origin "refs/heads/$branch")"
+        remote_refs="$(authenticated_git ls-remote --heads origin "refs/heads/$branch")"
         if [ -n "$remote_refs" ]; then
-          git fetch origin "refs/heads/$branch"
+          authenticated_git fetch origin "refs/heads/$branch"
           previous="$(git rev-parse FETCH_HEAD)"
           ancestor="$(git merge-base "$base_commit" "$previous")"
           prev_subject="$(git show -s --format=%s "$previous")"
@@ -425,7 +435,7 @@ runs:
         else
           prepared="$(git commit-tree "$tree" -p "$base_commit" -m "$subject")"
           printf 'Prepared release %s: previous=%s new=%s base=%s\n' "$branch" "$previous" "$prepared" "$base_commit"
-          git -c http.extraHeader="Authorization: Bearer $TOKEN" push \
+          authenticated_git push \
             --force-with-lease="refs/heads/$branch:$previous" origin "$prepared:refs/heads/$branch"
           pushed=true
         fi
