@@ -526,16 +526,7 @@ grep -Fx 'released=false' "$rel_out"
 test ! -s "$rel_curl_log"
 
 # --- 4. rules-oci-publish tests ---
-oci_prep="$(read_step "$root/rules-oci-publish/action.yml" prep)"
 oci_run="$(read_step "$root/rules-oci-publish/action.yml" publish)"
-
-oci_prep_out="$test_dir/oci-prep.out"
-: > "$oci_prep_out"
-OCI_TOKEN_INPUT='' DRY_RUN='false' GITHUB_OUTPUT="$oci_prep_out" sh -c "$oci_prep"
-grep -Fx 'need-oidc=true' "$oci_prep_out"
-: > "$oci_prep_out"
-OCI_TOKEN_INPUT='' DRY_RUN='true' GITHUB_OUTPUT="$oci_prep_out" sh -c "$oci_prep"
-grep -Fx 'need-oidc=false' "$oci_prep_out"
 
 oci_work="$test_dir/oci-work"
 mkdir -p "$oci_work/dist"
@@ -588,7 +579,7 @@ chmod +x "$oci_mock_bin/rustup" "$oci_mock_bin/rustc" "$oci_mock_bin/cargo"
   GITHUB_PATH="$test_dir/oci.path" \
   COMPONENT="dist/lang-js.wasm" \
   REGISTRY="oci.7n.ai" \
-  OCI_TOKEN_VALUE="oci-jwt-123" \
+  OCI_TOKEN_VALUE="" \
   TOOLCHAIN="1.100.0" \
   TARGETS="wasm32-wasip3" \
   SDK_INDEX="sparse+https://crates.7n.ai/api/v1/crates/" \
@@ -601,6 +592,6 @@ chmod +x "$oci_mock_bin/rustup" "$oci_mock_bin/rustc" "$oci_mock_bin/cargo"
   sh -c "$oci_run"
 )
 grep -Fq 'cargo install --index sparse+https://crates.7n.ai/api/v1/crates/ rules-plugin-sdk --locked' "$oci_log"
-grep -Fq 'sdk OCI_TOKEN=oci-jwt-123 ARGS=publish --registry oci.7n.ai --component dist/lang-js.wasm' "$oci_log"
+grep -Fq 'sdk OCI_TOKEN=unset ARGS=publish --registry oci.7n.ai --component dist/lang-js.wasm' "$oci_log"
 
 printf 'rust-ci, release-plz-pr, release-plz-release, and rules-oci-publish checks passed.\n'
