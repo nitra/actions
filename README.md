@@ -48,7 +48,15 @@ when not already installed on the runner. For private registry access, pass
 `infisical-secret-path` (or `registry-auth: true` on `release-plz-release`) to
 fetch the token via `Infisical/secrets-action` + OIDC (`enable-openid-connect: true`).
 
+The release PR action authenticates its Git fetch, remote lookup, and push with
+the Forgejo token. Disable persisted checkout credentials so that checkout's
+URL-specific header cannot override the OIDC token:
+
 ```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+    persist-credentials: false
 - uses: nitra/actions/release-plz-pr@v1
   with:
     forgejo-audience: ${{ vars.RELEASE_AUDIENCE }}
