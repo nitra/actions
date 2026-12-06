@@ -241,18 +241,32 @@ runs:
           fi
           os="$(uname -s)"
           arch="$(uname -m)"
-          case "$os:$arch" in
-            Linux:x86_64)
+          libc=gnu
+          if [ "$os" = Linux ] && ldd --version 2>&1 | grep -qi musl; then
+            libc=musl
+          fi
+          case "$os:$arch:$libc" in
+            Linux:x86_64:musl)
+              target='x86_64-unknown-linux-musl'
+              sum='b5f6fe71aad2ea7db874310e796c8c4122fc9a445cc27726cea1e044b6267267'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Linux:aarch64:musl|Linux:arm64:musl)
+              target='aarch64-unknown-linux-musl'
+              sum='0218ec15c0bfba63bc246dfa59715a8993521cc02ee30a7a5e3c10dfe395806a'
+              cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
+              ;;
+            Linux:x86_64:gnu)
               target='x86_64-unknown-linux-gnu'
               sum='bcd43702c5372010c6c172d2149e8252f09822ac07a74bf0808919aa04128003'
               cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
               ;;
-            Linux:aarch64|Linux:arm64)
+            Linux:aarch64:gnu|Linux:arm64:gnu)
               target='aarch64-unknown-linux-gnu'
               sum='57a2aeb6ed5abae6e635bc935a0bf656d82308c628b40feef528ea4864448487'
               cache_base="${RUNNER_TEMP:-/tmp}/release-plz/$RELEASE_PLZ_VER"
               ;;
-            Darwin:arm64|Darwin:aarch64)
+            Darwin:arm64:gnu|Darwin:aarch64:gnu)
               target='aarch64-apple-darwin'
               sum='3100c8bd6790ca95dec730e9282fb76e73d53fa152754cd172dd8a354413c613'
               cache_base="${HOME}/Library/Caches/release-plz/$RELEASE_PLZ_VER"
@@ -262,7 +276,7 @@ runs:
               exit 1
               ;;
           esac
-          bin_dir="$cache_base/bin"
+          bin_dir="$cache_base/$target/bin"
           if [ -x "$bin_dir/release-plz" ] && [ "$("$bin_dir/release-plz" --version 2>/dev/null || true)" = "release-plz $RELEASE_PLZ_VER" ]; then
             PATH="$bin_dir:$PATH"
             export PATH
