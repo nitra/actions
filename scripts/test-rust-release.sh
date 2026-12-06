@@ -495,6 +495,21 @@ grep -Fq -- '--git-token fg-tok' "$rel_log"
 grep -Fq '{"ref":"pkg-a-v0.1.1"}' "$rel_curl_log"
 grep -Fq '{"ref":"pkg-b-v0.2.0"}' "$rel_curl_log"
 
+# Fixed branch dispatch passes the immutable tag as an explicit input.
+: > "$rel_curl_log"
+(
+  cd "$ci_work"
+  TOKEN=fg-tok DISPATCH_TOKEN='' SERVER_URL=https://git.7n.ai REPOSITORY=rules/plugin-sdk \
+  WORKING_DIRECTORY='.' CONFIG='' MANIFEST_PATH='' REGISTRY='' NO_VERIFY=false ALLOW_DIRTY=false \
+  DRY_RUN=false DISPATCH_WORKFLOW=publish.yml DISPATCH_REF=main DISPATCH_TAG_INPUT=tag \
+  REGISTRY_AUTH=false INFISICAL_SECRET_NAME=KELLNR_TOKEN \
+  REGISTRY_TOKEN_ENV=CARGO_REGISTRIES_CRATES_7N_TOKEN GITHUB_OUTPUT="$rel_out" \
+  MOCK_RELEASE_JSON='{"releases":[{"package_name":"pkg-a","tag":"pkg-a-v0.1.1","version":"0.1.1"}]}' \
+  REL_LOG="$rel_log" REL_CURL_LOG="$rel_curl_log" PATH="$rel_mock_bin:$PATH" \
+  sh -c "$rplz_rel_run"
+)
+grep -Fq '{"ref":"main","inputs":{"tag":"pkg-a-v0.1.1"}}' "$rel_curl_log"
+
 # Empty release JSON -> no dispatch
 : > "$rel_out"
 : > "$rel_curl_log"

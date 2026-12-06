@@ -58,6 +58,14 @@ inputs:
     description: Optional Forgejo workflow filename or ID to dispatch at each newly created tag.
     required: false
     default: ''
+  dispatch-ref:
+    description: Optional fixed branch ref for dispatch; empty dispatches at the release tag.
+    required: false
+    default: ''
+  dispatch-tag-input:
+    description: Optional workflow_dispatch input name receiving the release tag.
+    required: false
+    default: ''
   registry-auth:
     description: Fetch registry publish token from Infisical via OIDC.
     required: false
@@ -195,6 +203,8 @@ runs:
         ALLOW_DIRTY: ${{ inputs.allow-dirty }}
         DRY_RUN: ${{ inputs.dry-run }}
         DISPATCH_WORKFLOW: ${{ inputs.dispatch-workflow }}
+        DISPATCH_REF: ${{ inputs.dispatch-ref }}
+        DISPATCH_TAG_INPUT: ${{ inputs.dispatch-tag-input }}
         REGISTRY_AUTH: ${{ inputs.registry-auth }}
         INFISICAL_SECRET_NAME: ${{ inputs.infisical-secret-name }}
         REGISTRY_TOKEN_ENV: ${{ inputs.registry-token-env }}
@@ -360,8 +370,13 @@ runs:
           api="${SERVER_URL%/}/api/v1/repos/$REPOSITORY/actions/workflows/$DISPATCH_WORKFLOW/dispatches"
           printf '%s\n' "$tags" | while IFS= read -r tag; do
             [ -n "$tag" ] || continue
-            payload="$(jq -cn --arg ref "$tag" '{ref: $ref}')"
-            printf 'Dispatching %s at %s\n' "$DISPATCH_WORKFLOW" "$tag"
+            ref="${DISPATCH_REF:-$tag}"
+            if [ -n "${DISPATCH_TAG_INPUT:-}" ]; then
+              payload="$(jq -cn --arg ref "$ref" --arg key "$DISPATCH_TAG_INPUT" --arg tag "$tag" '{ref: $ref, inputs: {($key): $tag}}')"
+            else
+              payload="$(jq -cn --arg ref "$ref" '{ref: $ref}')"
+            fi
+            printf 'Dispatching %s at %s for %s\n' "$DISPATCH_WORKFLOW" "$ref" "$tag"
             curl --fail-with-body --silent --show-error -X POST \
               -H "Authorization: Bearer $dtoken" \
               -H 'Content-Type: application/json' \
