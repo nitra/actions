@@ -10,15 +10,11 @@ inputs:
     required: false
     default: oci.7n.ai
   audience:
-    description: Hydra access token audience for publishing.
+    description: OIDC audience requested for publishing.
     required: false
     default: oci.7n.ai
-  client-id:
-    description: Public Hydra client ID used for the Forgejo OIDC exchange.
-    required: false
-    default: rules-oci-publisher
   oci-token:
-    description: Optional pre-minted registry access token. If empty, the SDK exchanges Forgejo OIDC with Hydra.
+    description: Optional pre-minted OCI OIDC token (if empty and dry-run is false, fetched via oidc-token@v1).
     required: false
     default: ''
   toolchain:
@@ -53,15 +49,34 @@ inputs:
 runs:
   using: composite
   steps:
+    - id: prep
+      name: Prepare OIDC check
+      shell: sh
+      env:
+        OCI_TOKEN_INPUT: ${{ inputs.oci-token }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -eu
+        need_oidc=false
+        if [ "$DRY_RUN" != true ] && [ -z "$OCI_TOKEN_INPUT" ]; then
+          need_oidc=true
+        fi
+        printf 'need-oidc=%s\n' "$need_oidc" >> "$GITHUB_OUTPUT"
+
+    - id: oidc
+      name: Request OCI OIDC token
+      if: steps.prep.outputs.need-oidc == 'true'
+      uses: nitra/actions/oidc-token@v1
+      with:
+        audience: ${{ inputs.audience }}
+
     - id: publish
       name: Build, verify, and publish OCI component
       shell: sh
       env:
         COMPONENT: ${{ inputs.component }}
         REGISTRY: ${{ inputs.registry }}
-        OCI_TOKEN_VALUE: ${{ inputs.oci-token }}
-        OCI_CI_AUDIENCE: ${{ inputs.audience }}
-        OCI_CI_CLIENT_ID: ${{ inputs.client-id }}
+        OCI_TOKEN_VALUE: ${{ inputs.oci-token || steps.oidc.outputs.token }}
         TOOLCHAIN: ${{ inputs.toolchain }}
         TARGETS: ${{ inputs.targets }}
         SDK_INDEX: ${{ inputs.sdk-index }}
@@ -217,10 +232,7 @@ runs:
         if [ "$DRY_RUN" = true ]; then
           rules-plugin-sdk publish --registry "$REGISTRY" --component "$COMPONENT" --dry-run
         else
-          if [ -n "$OCI_TOKEN_VALUE" ]; then
-            export OCI_TOKEN="$OCI_TOKEN_VALUE"
-          else
-            unset OCI_TOKEN OCI_USERNAME
-          fi
+          [ -n "$OCI_TOKEN_VALUE" ] || { echo "OCI_TOKEN is required when dry-run is false." >&2; exit 1; }
+          export OCI_TOKEN="$OCI_TOKEN_VALUE"
           rules-plugin-sdk publish --registry "$REGISTRY" --component "$COMPONENT"
         fi
