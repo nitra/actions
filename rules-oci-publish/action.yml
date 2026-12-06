@@ -13,6 +13,10 @@ inputs:
     description: Hydra access token audience for publishing.
     required: false
     default: oci.7n.ai
+  client-id:
+    description: Public Hydra client ID used for the Forgejo OIDC exchange.
+    required: false
+    default: rules-oci-publisher
   oci-token:
     description: Optional pre-minted registry access token. If empty, the SDK exchanges Forgejo OIDC with Hydra.
     required: false
@@ -57,6 +61,7 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         OCI_TOKEN_VALUE: ${{ inputs.oci-token }}
         OCI_CI_AUDIENCE: ${{ inputs.audience }}
+        OCI_CI_CLIENT_ID: ${{ inputs.client-id }}
         TOOLCHAIN: ${{ inputs.toolchain }}
         TARGETS: ${{ inputs.targets }}
         SDK_INDEX: ${{ inputs.sdk-index }}
