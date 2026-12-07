@@ -45,7 +45,7 @@ MOCK
 chmod +x "$tmp/bin/curl"
 export PATH="$tmp/bin:$PATH" TOKEN=dummy SERVER_URL=https://example.invalid REPOSITORY=owner/repo PR_NUMBER=7 RELEASE_AUTHOR=bot
 export MOCK_PR="$tmp/pr.json" MOCK_STATUS="$tmp/status.json" MOCK_REVIEW="$tmp/review.json" MOCK_MERGE="$tmp/merge.json"
-export GITHUB_EVENT_NAME=pull_request_target GITHUB_OUTPUT="$tmp/output"
+export GITHUB_EVENT_NAME=pull_request_target GITHUB_WORKFLOW='Sampo release auto-merge' GITHUB_JOB=merge GITHUB_OUTPUT="$tmp/output"
 cp "$MOCK_PR" "$tmp/pr-good.json"
 jq '.user.login = "attacker"' "$tmp/pr-good.json" > "$MOCK_PR"
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/metadata.sh"); then echo 'Untrusted author unexpectedly passed' >&2; exit 1; fi
@@ -63,6 +63,9 @@ printf 'released\n' > "$tmp/repo/file"
 printf '{"state":"pending","statuses":[]}\n' > "$MOCK_STATUS"
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Pending CI unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_REVIEW" ]
+printf '{"state":"pending","statuses":[{"context":"CI / test (pull_request)","status":"success"},{"context":"Other / test (pull_request)","status":"pending"},{"context":"Sampo release auto-merge / merge (pull_request_target)","status":"pending"}]}\n' > "$MOCK_STATUS"
+if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Unrelated pending CI unexpectedly passed' >&2; exit 1; fi
+[ ! -e "$MOCK_REVIEW" ]
 printf '{"state":"success","statuses":[]}\n' > "$MOCK_STATUS"
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Missing required context unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_REVIEW" ]
@@ -70,7 +73,7 @@ jq '.head.sha = "0000000000000000000000000000000000000000"' "$tmp/pr-good.json" 
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Changed head unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_REVIEW" ]
 cp "$tmp/pr-good.json" "$MOCK_PR"
-printf '{"state":"success","statuses":[{"context":"CI / test (pull_request)","status":"success"}]}\n' > "$MOCK_STATUS"
+printf '{"state":"pending","statuses":[{"context":"CI / test (pull_request)","status":"success"},{"context":"Sampo release auto-merge / merge (pull_request_target)","status":"pending"}]}\n' > "$MOCK_STATUS"
 export MOCK_REVIEW_FAIL=1
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Rejected approval unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_MERGE" ]

@@ -15,11 +15,12 @@ verify_pr() {
 git add -A
 [ "$(git write-tree)" = "$EXPECTED_TREE" ] || { echo 'Release tree differs from Sampo output on trusted main.' >&2; exit 1; }
 verify_pr
+self_context="${GITHUB_WORKFLOW:?} / ${GITHUB_JOB:?} (${GITHUB_EVENT_NAME:?})"
 elapsed=0
 while :; do
   verify_pr
   status="$(request "$api/commits/$EXPECTED_HEAD/status")"
-  if printf '%s' "$status" | jq -e '.state == "success"' >/dev/null; then
+  if printf '%s' "$status" | jq -e --arg self "$self_context" '[.statuses[]? | select(.context != $self)] | length > 0 and all(.[]; .status == "success")' >/dev/null; then
     all_ok=true
     while IFS= read -r context; do
       [ -z "$context" ] && continue
