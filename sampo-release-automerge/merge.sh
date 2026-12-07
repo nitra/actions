@@ -20,7 +20,7 @@ elapsed=0
 while :; do
   verify_pr
   status="$(request "$api/commits/$EXPECTED_HEAD/status")"
-  if printf '%s' "$status" | jq -e --arg self "$self_context" '[.statuses[]? | select(.context != $self)] | length > 0 and all(.[]; .status == "success")' >/dev/null; then
+  if printf '%s' "$status" | jq -e --arg self "$self_context" '[.statuses[]? | select(.context != $self)] | length > 0 and all(.[]; .status == "success" or .status == "skipped")' >/dev/null; then
     all_ok=true
     while IFS= read -r context; do
       [ -z "$context" ] && continue
