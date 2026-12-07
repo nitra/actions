@@ -1,0 +1,47 @@
+name: Check Sampo changeset
+description: Require an added changeset or an explicit skip label on a Forgejo pull request.
+inputs:
+  skip-label:
+    description: Label used to mark a change as not requiring a release.
+    required: false
+    default: no-changeset
+  release-author:
+    description: Forgejo username that creates Sampo release pull requests.
+    required: true
+  release-branch:
+    description: Sampo release pull request branch.
+    required: false
+    default: release/main
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env:
+        SKIP_LABEL: ${{ inputs.skip-label }}
+        RELEASE_AUTHOR: ${{ inputs.release-author }}
+        RELEASE_BRANCH: ${{ inputs.release-branch }}
+      run: |
+        set -eu
+        [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || { echo 'Expected a pull_request event.' >&2; exit 1; }
+        [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] || { echo 'Missing pull request context.' >&2; exit 1; }
+        if jq -e --arg label "$SKIP_LABEL" 'any(.pull_request.labels[]?; .name == $label)' "$GITHUB_EVENT_PATH" >/dev/null; then
+          echo "Changeset waived by label $SKIP_LABEL."
+          exit 0
+        fi
+        if jq -e --arg author "$RELEASE_AUTHOR" --arg branch "$RELEASE_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
+          .pull_request.user.login == $author and .pull_request.head.ref == $branch and
+          .pull_request.head.repo.full_name == $repo and .pull_request.base.ref == "main"
+        ' "$GITHUB_EVENT_PATH" >/dev/null; then
+          echo 'Sampo release PR consumes existing changesets.'
+          exit 0
+        fi
+        base="$(jq -er '.pull_request.base.sha' "$GITHUB_EVENT_PATH")"
+        head="$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")"
+        git cat-file -e "$base^{commit}"
+        git cat-file -e "$head^{commit}"
+        if git diff --name-only --diff-filter=A "$base...$head" -- '.sampo/changesets/*.md' | grep -q .; then
+          echo 'Added Sampo changeset found.'
+          exit 0
+        fi
+        echo "Add a Sampo changeset or apply the $SKIP_LABEL label." >&2
+        exit 1
