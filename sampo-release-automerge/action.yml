@@ -1,0 +1,65 @@
+name: Verify and merge a Sampo release PR
+description: Rebuild a release from trusted main, approve its exact tree and merge it only after required checks pass.
+inputs:
+  token:
+    description: Short-lived Forgejo token belonging to the configured release reviewer.
+    required: true
+  server-url:
+    required: true
+    description: Forgejo server URL.
+  repository:
+    required: true
+    description: Repository in owner/name form.
+  pull-request:
+    required: true
+    description: Pull request number.
+  release-author:
+    required: true
+    description: Dedicated Sampo release PR author.
+  required-contexts:
+    required: true
+    description: Newline-separated required CI status contexts.
+  timeout-seconds:
+    required: false
+    default: '2400'
+    description: Maximum time to wait for CI.
+  fork-binary-url:
+    required: true
+    description: Commit-pinned Sampo fork binary URL for this runner.
+  fork-binary-sha256:
+    required: true
+    description: SHA-256 digest of the fork binary.
+runs:
+  using: composite
+  steps:
+    - id: metadata
+      shell: sh
+      env:
+        TOKEN: ${{ inputs.token }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        PR_NUMBER: ${{ inputs.pull-request }}
+        RELEASE_AUTHOR: ${{ inputs.release-author }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: sh "$ACTION_DIR/metadata.sh"
+    - uses: vitaliytv/sampo/crates/sampo-github-action@6ab3723cb9bf72ed103ccba690c7d5ccab41f0a9
+      env:
+        SAMPO_RELEASE_BRANCH: main
+      with:
+        command: release
+        fork-binary-url: ${{ inputs.fork-binary-url }}
+        fork-binary-sha256: ${{ inputs.fork-binary-sha256 }}
+    - shell: sh
+      env:
+        TOKEN: ${{ inputs.token }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+        PR_NUMBER: ${{ inputs.pull-request }}
+        RELEASE_AUTHOR: ${{ inputs.release-author }}
+        REQUIRED_CONTEXTS: ${{ inputs.required-contexts }}
+        TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        EXPECTED_HEAD: ${{ steps.metadata.outputs.head }}
+        EXPECTED_BASE: ${{ steps.metadata.outputs.base }}
+        EXPECTED_TREE: ${{ steps.metadata.outputs.tree }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: sh "$ACTION_DIR/merge.sh"

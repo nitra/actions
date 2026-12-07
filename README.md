@@ -200,3 +200,22 @@ changesets. This check is not a release-PR provenance or auto-merge check.
 
 Run the workflow on `opened`, `synchronize`, `reopened`, `labeled`, and
 `unlabeled` so the result changes when the label changes.
+
+## Sampo release PR auto-merge
+
+`sampo-release-automerge` is intended for a trusted `pull_request_target`
+workflow checked out at `main`. Configure a dedicated release PR author and a
+separate reviewer token scoped to that workflow. Authenticate Git for the
+private repository before invoking the action. The action fetches the PR's
+Git objects without executing its code, regenerates the release on trusted
+`main`, compares the full trees, waits for all required statuses, approves the
+exact commit and requests a guarded fast-forward-only merge. It never uses
+`force_merge` or the server-side merge queue. Branch protection must enforce
+required statuses, dismiss stale approvals, and allow fast-forward-only merge.
+
+The caller must provide registry authentication needed to regenerate the
+release, an explicit list of required CI contexts, and a commit-pinned fork
+binary and digest appropriate to its runner. A changed head or base, an
+unexpected author, a differing tree, missing checks, or an API error stops the
+run. Provision and test the separate author and reviewer identities before
+using this action against a production repository.
