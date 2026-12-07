@@ -37,8 +37,16 @@ EOF_CONTEXTS
 done
 verify_pr
 payload="$(jq -cn --arg sha "$EXPECTED_HEAD" '{event:"APPROVED",commit_id:$sha}')"
-request -X POST -H 'Content-Type: application/json' --data "$payload" "$api/pulls/$PR_NUMBER/reviews" >/dev/null
+response="$(mktemp)"
+trap 'rm -f "$response"' EXIT HUP INT TERM
+if ! request -X POST -H 'Content-Type: application/json' --data "$payload" "$api/pulls/$PR_NUMBER/reviews" > "$response"; then
+  cat "$response" >&2
+  exit 1
+fi
 verify_pr
 payload="$(jq -cn --arg sha "$EXPECTED_HEAD" '{Do:"fast-forward-only",head_commit_id:$sha}')"
-request -X POST -H 'Content-Type: application/json' --data "$payload" "$api/pulls/$PR_NUMBER/merge" >/dev/null
+if ! request -X POST -H 'Content-Type: application/json' --data "$payload" "$api/pulls/$PR_NUMBER/merge" > "$response"; then
+  cat "$response" >&2
+  exit 1
+fi
 printf 'Merged verified release PR #%s at %s.\n' "$PR_NUMBER" "$EXPECTED_HEAD"

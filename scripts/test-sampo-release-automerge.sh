@@ -37,7 +37,7 @@ done
 case "$method:$url" in
   GET:*/pulls/7) cat "$MOCK_PR";;
   GET:*/commits/*/status) cat "$MOCK_STATUS";;
-  POST:*/reviews) printf '%s\n' "$payload" > "$MOCK_REVIEW"; printf '{}';;
+  POST:*/reviews) printf '%s\n' "$payload" > "$MOCK_REVIEW"; if [ "${MOCK_REVIEW_FAIL:-0}" = 1 ]; then printf '{"message":"approval rejected"}'; exit 22; fi; printf '{}';;
   POST:*/merge) printf '%s\n' "$payload" > "$MOCK_MERGE"; printf '{}';;
   *) echo "Unexpected request $method:$url" >&2; exit 1;;
 esac
@@ -71,6 +71,10 @@ if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'C
 [ ! -e "$MOCK_REVIEW" ]
 cp "$tmp/pr-good.json" "$MOCK_PR"
 printf '{"state":"success","statuses":[{"context":"CI / test (pull_request)","status":"success"}]}\n' > "$MOCK_STATUS"
+export MOCK_REVIEW_FAIL=1
+if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Rejected approval unexpectedly passed' >&2; exit 1; fi
+[ ! -e "$MOCK_MERGE" ]
+unset MOCK_REVIEW_FAIL
 (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh")
 jq -e --arg head "$head" '.event == "APPROVED" and .commit_id == $head' "$MOCK_REVIEW" >/dev/null
 jq -e --arg head "$head" '.Do == "fast-forward-only" and .head_commit_id == $head and (has("force_merge") | not) and (has("merge_when_checks_succeed") | not)' "$MOCK_MERGE" >/dev/null
