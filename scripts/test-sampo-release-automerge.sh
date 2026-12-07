@@ -66,6 +66,9 @@ if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'P
 printf '{"state":"pending","statuses":[{"context":"CI / test (pull_request)","status":"success"},{"context":"Other / test (pull_request)","status":"pending"},{"context":"Sampo release auto-merge / merge (pull_request_target)","status":"pending"}]}\n' > "$MOCK_STATUS"
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Unrelated pending CI unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_REVIEW" ]
+printf '{"state":"success","statuses":[{"context":"CI / test (pull_request)","status":"skipped"}]}\n' > "$MOCK_STATUS"
+if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Skipped required CI unexpectedly passed' >&2; exit 1; fi
+[ ! -e "$MOCK_REVIEW" ]
 printf '{"state":"success","statuses":[]}\n' > "$MOCK_STATUS"
 if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'Missing required context unexpectedly passed' >&2; exit 1; fi
 [ ! -e "$MOCK_REVIEW" ]
@@ -83,6 +86,7 @@ if (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh"); then echo 'R
 jq -e --arg head "$head" '.Do == "fast-forward-only" and .head_commit_id == $head and (has("force_merge") | not) and (has("merge_when_checks_succeed") | not)' "$MOCK_MERGE" >/dev/null
 rm "$MOCK_MERGE"
 unset MOCK_MERGE_FAIL
+printf '{"state":"pending","statuses":[{"context":"CI / test (pull_request)","status":"success"},{"context":"Optional / test (pull_request)","status":"skipped"},{"context":"Sampo release auto-merge / merge (pull_request_target)","status":"pending"}]}\n' > "$MOCK_STATUS"
 (cd "$tmp/repo" && sh "$root/sampo-release-automerge/merge.sh")
 jq -e --arg head "$head" '.event == "APPROVED" and .commit_id == $head' "$MOCK_REVIEW" >/dev/null
 jq -e --arg head "$head" '.Do == "fast-forward-only" and .head_commit_id == $head and (has("force_merge") | not) and (has("merge_when_checks_succeed") | not)' "$MOCK_MERGE" >/dev/null
