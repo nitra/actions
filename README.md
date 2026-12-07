@@ -184,3 +184,19 @@ Publish immutable tags such as `v1.0.0`; then move the mutable `v1` tag only to
 backwards-compatible `v1.x.y` releases. Consumers normally use `@v1`, like
 `actions/checkout@v6`; security-sensitive workflows may pin the full commit
 SHA instead.
+
+## Sampo changeset check
+
+On a Forgejo pull request, after checking out the full history, require an
+added `.sampo/changesets/*.md` file or the `no-changeset` label. The configured
+Sampo release author and branch are exempt because release PRs consume existing
+changesets. This check is not a release-PR provenance or auto-merge check.
+
+```yaml
+- uses: nitra/actions/sampo-changeset-check@v1
+  with:
+    release-author: vitaliytv
+```
+
+Run the workflow on `opened`, `synchronize`, `reopened`, `labeled`, and
+`unlabeled` so the result changes when the label changes.

@@ -4,6 +4,7 @@ set -eu
 root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 sh "$root/scripts/test-release-pr.sh"
+sh "$root/scripts/test-sampo-changeset-check.sh"
 sh "$root/scripts/test-conventional-version.sh"
 sh "$root/scripts/test-rust-release.sh"
 
