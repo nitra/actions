@@ -5,7 +5,7 @@ inputs:
   keychain-profile: { required: true, description: Notarytool keychain profile. }
   state-path: { required: true, description: Durable run-specific state file outside the DMG artifact. }
   retry-delay: { required: false, default: '60', description: Seconds between transient retries. }
-  developer-dir: { required: true, description: Xcode Developer directory. }
+  developer-dir: { required: false, description: Xcode Developer directory; defaults to runner user Xcode. }
 outputs:
   submission-id:
     description: Apple notarization submission ID.

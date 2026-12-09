@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${NOTARY_DMG:?}" "${NOTARY_PROFILE:?}" "${NOTARY_STATE:?}" "${DEVELOPER_DIR:?}" "${GITHUB_OUTPUT:?}"
+: "${NOTARY_DMG:?}" "${NOTARY_PROFILE:?}" "${NOTARY_STATE:?}" "${GITHUB_OUTPUT:?}"
+export DEVELOPER_DIR=${DEVELOPER_DIR:-"$HOME/Applications/Xcode.app/Contents/Developer"}
 [[ ${NOTARY_DELAY:-60} =~ ^[0-9]+$ ]] || { echo 'Invalid retry delay' >&2; exit 1; }
 [[ -f $NOTARY_DMG ]] || { echo 'DMG not found' >&2; exit 1; }
 checksum=$(shasum -a 256 "$NOTARY_DMG" | awk '{print $1}')
