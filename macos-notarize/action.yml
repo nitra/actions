@@ -1,0 +1,24 @@
+name: macOS notarize DMG
+description: Submit a signed DMG to Apple, resume by submission ID, and staple the ticket.
+inputs:
+  dmg-path: { required: true, description: Path to the signed DMG. }
+  keychain-profile: { required: true, description: Notarytool keychain profile. }
+  state-path: { required: true, description: Durable run-specific state file outside the DMG artifact. }
+  retry-delay: { required: false, default: '60', description: Seconds between transient retries. }
+  developer-dir: { required: false, description: Xcode Developer directory; defaults to runner user Xcode. }
+outputs:
+  submission-id:
+    description: Apple notarization submission ID.
+    value: ${{ steps.notarize.outputs.submission-id }}
+runs:
+  using: composite
+  steps:
+    - id: notarize
+      shell: bash
+      env:
+        NOTARY_DMG: ${{ inputs.dmg-path }}
+        NOTARY_PROFILE: ${{ inputs.keychain-profile }}
+        NOTARY_STATE: ${{ inputs.state-path }}
+        NOTARY_DELAY: ${{ inputs.retry-delay }}
+        DEVELOPER_DIR: ${{ inputs.developer-dir }}
+      run: bash "$GITHUB_ACTION_PATH/notarize.sh"

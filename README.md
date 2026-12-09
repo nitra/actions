@@ -94,6 +94,7 @@ These actions compose a Forgejo release pipeline. They require a runner with
 | `homebrew-write-formula` | Write and push a standard multi-architecture Homebrew formula. |
 | `rust-zigbuild-archive` | Build and archive one Rust target with optional sccache. |
 | `macos-codesign` | Sign and verify one macOS binary. |
+| `macos-notarize` | Submit a signed DMG to Apple, resume by submission ID and staple the ticket. |
 | `git-commit-tag-push` | Optionally commit selected paths, then push a branch and annotated tag. |
 | `forgejo-create-draft-release` | Find or create a draft release and return its ID. |
 | `forgejo-upload-release-assets` | Upload assets or verify an already uploaded same-named asset by SHA-256. |
@@ -219,3 +220,21 @@ binary and digest appropriate to its runner. A changed head or base, an
 unexpected author, a differing tree, missing checks, or an API error stops the
 run. Provision and test the separate author and reviewer identities before
 using this action against a production repository.
+
+### `macos-notarize`
+
+Use a run-specific durable state path on the runner. The action binds the Apple
+submission ID to the SHA-256 of the original DMG; a different DMG fails closed.
+The caller must restore the original DMG and state file when rerunning a job.
+An upload response can be lost after Apple accepts it, so a transient retry
+without an ID may create a second submission. Keychain access and Xcode are
+provided by the macOS runner.
+
+```yaml
+- uses: nitra/actions/macos-notarize@v1
+  with:
+    dmg-path: /path/to/signed.dmg
+    keychain-profile: nitra-notary
+    state-path: /durable/run-specific/submission.json
+    developer-dir: /Applications/Xcode.app/Contents/Developer
+```
