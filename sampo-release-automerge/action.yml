@@ -23,12 +23,6 @@ inputs:
     required: false
     default: '2400'
     description: Maximum time to wait for CI.
-  fork-binary-url:
-    required: true
-    description: Commit-pinned Sampo fork binary URL for this runner.
-  fork-binary-sha256:
-    required: true
-    description: SHA-256 digest of the fork binary.
 runs:
   using: composite
   steps:
@@ -42,13 +36,11 @@ runs:
         RELEASE_AUTHOR: ${{ inputs.release-author }}
         ACTION_DIR: ${{ github.action_path }}
       run: sh "$ACTION_DIR/metadata.sh"
-    - uses: vitaliytv/sampo/crates/sampo-github-action@6ab3723cb9bf72ed103ccba690c7d5ccab41f0a9
+    - uses: bruits/sampo/crates/sampo-github-action@31967c39c4376576a6dd7ec11382227af254d02a # 0.25.1
       env:
         SAMPO_RELEASE_BRANCH: main
       with:
         command: release
-        fork-binary-url: ${{ inputs.fork-binary-url }}
-        fork-binary-sha256: ${{ inputs.fork-binary-sha256 }}
     - shell: sh
       env:
         TOKEN: ${{ inputs.token }}
