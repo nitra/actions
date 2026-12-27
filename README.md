@@ -214,9 +214,13 @@ exact commit and requests a guarded fast-forward-only merge. It never uses
 `force_merge` or the server-side merge queue. Branch protection must enforce
 required statuses, dismiss stale approvals, and allow fast-forward-only merge.
 
+The action regenerates the release with upstream `sampo-github-action` 0.25.1,
+pinned by commit, installed through `cargo binstall` (compiled from source on
+runners without a prebuilt binary, such as ARM64). The workflow that creates the
+release PR must use the same Sampo version, or the trees may differ.
+
 The caller must provide registry authentication needed to regenerate the
-release, an explicit list of required CI contexts, and a commit-pinned fork
-binary and digest appropriate to its runner. A changed head or base, an
+release and an explicit list of required CI contexts. A changed head or base, an
 unexpected author, a differing tree, missing checks, or an API error stops the
 run. Provision and test the separate author and reviewer identities before
 using this action against a production repository.
