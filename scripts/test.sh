@@ -7,6 +7,7 @@ sh "$root/scripts/test-macos-notarize.sh"
 sh "$root/scripts/test-release-pr.sh"
 sh "$root/scripts/test-sampo-changeset-check.sh"
 sh "$root/scripts/test-sampo-release-automerge.sh"
+python3 "$root/scripts/test-sampo-macos-cache.py"
 sh "$root/scripts/test-conventional-version.sh"
 sh "$root/scripts/test-rust-release.sh"
 

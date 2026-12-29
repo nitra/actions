@@ -242,3 +242,47 @@ provided by the macOS runner.
     state-path: /durable/run-specific/submission.json
     developer-dir: /Applications/Xcode.app/Contents/Developer
 ```
+
+## Sampo macOS ARM64 binary cache
+
+`sampo-macos-cache` restores a version- and SHA-256-pinned Action binary into an
+isolated `CARGO_HOME`. Use it around the native upstream Action on macOS ARM64;
+it does not cache registry credentials or the Cargo registry. Its Python 3
+bridge verifies the binary digest and minimal install metadata before copying a
+cache hit. Invalid cache contents fail closed. On a miss or unavailable cache,
+the upstream Action installs from source when the caller sets `BINSTALL_STRATEGIES`
+to `compile`. A fresh binary whose digest differs from the reviewed digest is
+not saved to the trusted cache. Set a reviewed Rust toolchain for the caller;
+Cargo must validate the published package and its lockfile.
+
+Only `push` or `workflow_dispatch` from `refs/heads/main` can populate the
+cache. Provision it from a reviewed trusted build in the same repository and
+main context. The supplied digest must come from an independently trusted
+build; a digest bundled with a cache is not an authenticity check. Forgejo
+cache availability and visibility are not guaranteed. Each repository needs
+its own seed; reruns must tolerate a miss. The isolated Cargo home does not
+inherit user-level Cargo config or credentials: provide registry settings in the
+repository and authentication through environment variables when needed.
+
+```yaml
+- id: sampo_cache
+  uses: nitra/actions/sampo-macos-cache@<reviewed-commit>
+  with:
+    mode: restore
+    version: '0.25.1'
+    binary-sha256: <reviewed-sha256>
+- uses: bruits/sampo/crates/sampo-github-action@31967c39c4376576a6dd7ec11382227af254d02a
+  env:
+    CARGO_HOME: ${{ steps.sampo_cache.outputs.cargo-home }}
+    BINSTALL_STRATEGIES: compile
+    BINSTALL_NO_DISCOVER_GITHUB_TOKEN: 'true'
+  with:
+    command: auto
+- uses: nitra/actions/sampo-macos-cache@<reviewed-commit>
+  with:
+    mode: save
+    version: '0.25.1'
+    binary-sha256: <reviewed-sha256>
+    cargo-home: ${{ steps.sampo_cache.outputs.cargo-home }}
+    cache-hit: ${{ steps.sampo_cache.outputs.cache-hit }}
+```
