@@ -250,8 +250,10 @@ isolated `CARGO_HOME`. Use it around the native upstream Action on macOS ARM64;
 it does not cache registry credentials or the Cargo registry. Its Python 3
 bridge verifies the binary digest and minimal install metadata before copying a
 cache hit. Invalid cache contents fail closed. On a miss or unavailable cache,
-the upstream Action performs its normal installation. A fresh binary whose
-digest differs from the reviewed digest is not saved to the trusted cache.
+the upstream Action installs from source when the caller sets `BINSTALL_STRATEGIES`
+to `compile`. A fresh binary whose digest differs from the reviewed digest is
+not saved to the trusted cache. Set a reviewed Rust toolchain for the caller;
+Cargo must validate the published package and its lockfile.
 
 Only `push` or `workflow_dispatch` from `refs/heads/main` can populate the
 cache. Provision it from a reviewed trusted build in the same repository and
@@ -272,6 +274,8 @@ repository and authentication through environment variables when needed.
 - uses: bruits/sampo/crates/sampo-github-action@31967c39c4376576a6dd7ec11382227af254d02a
   env:
     CARGO_HOME: ${{ steps.sampo_cache.outputs.cargo-home }}
+    BINSTALL_STRATEGIES: compile
+    BINSTALL_NO_DISCOVER_GITHUB_TOKEN: 'true'
   with:
     command: auto
 - uses: nitra/actions/sampo-macos-cache@<reviewed-commit>

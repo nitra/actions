@@ -102,6 +102,16 @@ class CacheBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "directory"):
             bridge.restore()
 
+    def test_symlink_staging_root_is_rejected(self):
+        stage = self.stage()
+        import shutil
+        shutil.rmtree(stage)
+        stage.symlink_to(self.home, target_is_directory=True)
+        self.empty_home()
+        with self.assertRaisesRegex(ValueError, "staging directory"):
+            bridge.restore()
+        self.assertTrue(self.binary.exists())
+
     def test_miss_leaves_home_empty(self):
         bridge.init()
         home = self.empty_home()

@@ -98,6 +98,8 @@ def restore():
         output("cache-hit", "false")
         return
     stage = stage_path()
+    if stage.is_symlink() or not stage.is_dir():
+        raise ValueError("Cache staging directory is invalid")
     if (stage / "bin").is_symlink() or not (stage / "bin").is_dir():
         raise ValueError("Cached binary directory is invalid")
     binary = stage / "bin" / BIN_NAME
@@ -142,6 +144,8 @@ def stage_save():
         return
     key, info = metadata(home, version)
     stage = stage_path()
+    if stage.is_symlink() or not stage.is_dir():
+        raise ValueError("Cache staging directory is invalid")
     (stage / "bin").mkdir()
     shutil.copy2(binary, stage / "bin" / BIN_NAME)
     (stage / ".crates.toml").write_text(f'[v1]\n{json.dumps(key)} = ["{BIN_NAME}"]\n', encoding="utf-8")
