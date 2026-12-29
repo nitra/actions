@@ -1,0 +1,80 @@
+name: Cache a verified Sampo Action binary on macOS ARM64
+description: Restore or save a SHA-256-pinned Sampo binary without caching Cargo credentials.
+inputs:
+  mode:
+    description: restore or save.
+    required: true
+  version:
+    description: Exact sampo-github-action version.
+    required: true
+  binary-sha256:
+    description: Independently reviewed SHA-256 of the trusted macOS ARM64 binary.
+    required: true
+  cargo-home:
+    description: Isolated Cargo home returned by a preceding restore; required for save.
+    required: false
+    default: ''
+  cache-hit:
+    description: Cache hit output from the preceding restore; skips redundant saves.
+    required: false
+    default: 'false'
+outputs:
+  cargo-home:
+    description: Isolated Cargo home to use for the upstream Action.
+    value: ${{ steps.init.outputs.cargo-home }}
+  cache-hit:
+    description: Whether a verified cache was restored.
+    value: ${{ steps.finish.outputs.cache-hit }}
+  saved-candidate:
+    description: Whether a trusted, SHA-matching cache was eligible for saving.
+    value: ${{ steps.stage.outputs.eligible }}
+runs:
+  using: composite
+  steps:
+    - id: init
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        MODE: ${{ inputs.mode }}
+        SAMPO_VERSION: ${{ inputs.version }}
+        EXPECTED_SHA256: ${{ inputs.binary-sha256 }}
+        INPUT_CARGO_HOME: ${{ inputs.cargo-home }}
+      run: python3 "$ACTION_DIR/bridge.py" init
+    - id: restore
+      if: ${{ inputs.mode == 'restore' }}
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: .sampo-macos-action-cache
+        key: sampo-action-macos-arm64-${{ inputs.version }}-${{ inputs.binary-sha256 }}
+    - id: finish
+      if: ${{ inputs.mode == 'restore' }}
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SAMPO_VERSION: ${{ inputs.version }}
+        EXPECTED_SHA256: ${{ inputs.binary-sha256 }}
+        CARGO_HOME_TO_USE: ${{ steps.init.outputs.cargo-home }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: python3 "$ACTION_DIR/bridge.py" restore
+    - id: stage
+      if: ${{ inputs.mode == 'save' }}
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SAMPO_VERSION: ${{ inputs.version }}
+        EXPECTED_SHA256: ${{ inputs.binary-sha256 }}
+        CARGO_HOME_TO_USE: ${{ steps.init.outputs.cargo-home }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+      run: python3 "$ACTION_DIR/bridge.py" stage-save
+    - if: ${{ inputs.mode == 'save' && steps.stage.outputs.eligible == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: .sampo-macos-action-cache
+        key: sampo-action-macos-arm64-${{ inputs.version }}-${{ inputs.binary-sha256 }}
+    - if: ${{ always() && steps.init.outputs.stage-owned == 'true' }}
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+      run: python3 "$ACTION_DIR/bridge.py" cleanup
