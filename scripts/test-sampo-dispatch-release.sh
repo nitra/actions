@@ -6,6 +6,13 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/bin" "$tmp/repo/crates/app"
 cat > "$tmp/bin/curl" <<'EOF'
 #!/bin/sh
+case "$*" in
+  */releases/tags/*)
+    while [ "$1" != -o ]; do shift; done
+    printf '%s' "$MOCK_RELEASE" > "$2"
+    printf '%s' "$MOCK_RELEASE_STATUS"
+    exit 0 ;;
+esac
 printf '%s\n' "$*" >> "$CURL_LOG"
 exit "${CURL_STATUS:-0}"
 EOF
@@ -36,6 +43,20 @@ web.yml'
 test "$(wc -l < "$tmp/log")" -eq 2
 grep -F 'repos/owner/repo/actions/workflows/macos.yml/dispatches' "$tmp/log" | grep -Fq '{"ref":"main","inputs":{"tag":"app-v1.2.3"}}'
 grep -Fq 'workflows/web.yml/dispatches' "$tmp/log"
+# A published release is skipped on request; a draft or a missing release is dispatched.
+export SKIP_RELEASED=true MOCK_RELEASE_STATUS=200 MOCK_RELEASE='{"draft":false}'
+run app:crates/app/Cargo.toml publish.yml
+test ! -s "$tmp/log"
+MOCK_RELEASE='{"draft":true}'
+run app:crates/app/Cargo.toml publish.yml
+test -s "$tmp/log"
+MOCK_RELEASE_STATUS=404 MOCK_RELEASE='{}'
+run app:crates/app/Cargo.toml publish.yml
+test -s "$tmp/log"
+MOCK_RELEASE_STATUS=500
+if run app:crates/app/Cargo.toml publish.yml 2>/dev/null; then echo 'Release lookup error unexpectedly passed' >&2; exit 1; fi
+test ! -s "$tmp/log"
+unset SKIP_RELEASED
 # API and configuration errors fail the job.
 if run app:crates/app/Cargo.toml publish.yml 22; then echo 'API error unexpectedly passed' >&2; exit 1; fi
 if run app:missing/Cargo.toml publish.yml 2>/dev/null; then echo 'Missing manifest unexpectedly passed' >&2; exit 1; fi
