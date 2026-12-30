@@ -1,0 +1,75 @@
+name: Release a macOS app
+description: Build, sign, notarize and publish a Dioxus macOS app with the n7n-app-updater scripts pinned in its Cargo.lock.
+
+inputs:
+  tag:
+    description: Release tag; it must point at HEAD and match the package version.
+    required: true
+  token:
+    description: Token authorized to create releases in this repository.
+    required: true
+  signing-identity:
+    description: Developer ID identity available in the runner keychain.
+    required: true
+  notary-profile:
+    description: notarytool keychain profile available on the runner.
+    required: true
+  toolchain:
+    description: Installed Rust toolchain.
+    required: false
+    default: 1.100.0
+  main-branch:
+    description: Branch that must contain the tagged commit.
+    required: false
+    default: main
+  server-url:
+    description: Forgejo server URL.
+    required: false
+    default: https://git.7n.ai
+  repository:
+    description: Repository in owner/name form.
+    required: false
+    default: ${{ github.repository }}
+
+runs:
+  using: composite
+  steps:
+    - id: app
+      name: Verify the release tag and configure Rust
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        TAG: ${{ inputs.tag }}
+        MAIN_BRANCH: ${{ inputs.main-branch }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: bash "$ACTION_DIR/prepare.sh"
+    - id: build
+      name: Build, notarize and publish updater files
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        VERSION: ${{ steps.app.outputs.version }}
+        APPLE_SIGNING_IDENTITY: ${{ inputs.signing-identity }}
+        NOTARY_KEYCHAIN_PROFILE: ${{ inputs.notary-profile }}
+      run: bash "$ACTION_DIR/build.sh"
+    - id: release
+      uses: nitra/actions/forgejo-create-draft-release@260f1c953b9b1aa9c8bc6833e128be03fe4015a8
+      with:
+        token: ${{ inputs.token }}
+        server-url: ${{ inputs.server-url }}
+        repository: ${{ inputs.repository }}
+        tag: ${{ inputs.tag }}
+        name: ${{ steps.app.outputs.name }} ${{ steps.app.outputs.version }}
+    - uses: nitra/actions/forgejo-upload-release-assets@260f1c953b9b1aa9c8bc6833e128be03fe4015a8
+      with:
+        token: ${{ inputs.token }}
+        server-url: ${{ inputs.server-url }}
+        repository: ${{ inputs.repository }}
+        release-id: ${{ steps.release.outputs.release-id }}
+        files: ${{ steps.build.outputs.files }}
+    - uses: nitra/actions/forgejo-publish-release@260f1c953b9b1aa9c8bc6833e128be03fe4015a8
+      with:
+        token: ${{ inputs.token }}
+        server-url: ${{ inputs.server-url }}
+        repository: ${{ inputs.repository }}
+        tag: ${{ inputs.tag }}

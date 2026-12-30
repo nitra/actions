@@ -1,0 +1,40 @@
+name: Dispatch workflows for a Sampo release
+description: Dispatch publication workflows for every package whose Sampo tag points exactly at HEAD.
+
+inputs:
+  token:
+    description: Token authorized to dispatch workflows.
+    required: true
+  packages:
+    description: Newline-separated `package:path/to/Cargo.toml` entries; the tag is `package-vX.Y.Z`.
+    required: true
+  workflows:
+    description: Newline-separated workflow file names; each receives the tag as input `tag`.
+    required: true
+  ref:
+    description: Branch whose workflow files are run.
+    required: false
+    default: main
+  server-url:
+    description: Forgejo server URL.
+    required: false
+    default: https://git.7n.ai
+  repository:
+    description: Repository in owner/name form.
+    required: false
+    default: ${{ github.repository }}
+
+runs:
+  using: composite
+  steps:
+    - name: Dispatch workflows for tags at HEAD
+      shell: sh
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        TOKEN: ${{ inputs.token }}
+        PACKAGES: ${{ inputs.packages }}
+        WORKFLOWS: ${{ inputs.workflows }}
+        REF: ${{ inputs.ref }}
+        SERVER_URL: ${{ inputs.server-url }}
+        REPOSITORY: ${{ inputs.repository }}
+      run: sh "$ACTION_DIR/dispatch.sh"

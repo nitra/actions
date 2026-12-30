@@ -202,6 +202,56 @@ changesets. This check is not a release-PR provenance or auto-merge check.
 Run the workflow on `opened`, `synchronize`, `reopened`, `labeled`, and
 `unlabeled` so the result changes when the label changes.
 
+## Run Sampo
+
+`sampo` runs one reviewed Sampo build on macOS and Linux (ARM64 and x86_64) and
+verifies its SHA-256. The commit and digests live in `sampo/select.sh`, so
+callers do not repeat them. `sampo-release-automerge` rebuilds release PRs, so
+its caller must use the same Sampo commit. Pass registry credentials through
+`env` of the step. In pull requests, use `dry-run: 'true'`.
+
+`sampo-dispatch-release` starts publication workflows for packages whose
+`<package>-vX.Y.Z` tag points exactly at the checked-out commit; older releases
+are never dispatched again. Each workflow must accept a `tag` input. It needs a
+full-history checkout and, for private repositories, `forgejo-configure-git-auth`.
+
+```yaml
+- uses: nitra/actions/sampo@<reviewed-commit>
+  with:
+    token: ${{ steps.oidc.outputs.token }}
+- uses: nitra/actions/sampo-dispatch-release@<reviewed-commit>
+  with:
+    token: ${{ steps.oidc.outputs.token }}
+    packages: my-app:crates/my-app/Cargo.toml
+    workflows: |
+      publish-macos.yml
+      publish-web.yml
+```
+
+## macOS app release
+
+`macos-app-release` builds, signs and notarizes a Dioxus app, publishes its
+updater files and creates the Forgejo release with the DMG, the update archive
+and `SHA256SUMS`. It uses the scripts of the `n7n-app-updater` version in the
+app's `Cargo.lock` and its `release.env`. Check out the tag with full history on
+a macOS ARM64 runner that has the Developer ID identity, the notarytool profile,
+rustup and sccache from Homebrew, and the `artifact` CLI. It never deletes
+files and stops if the assets directory already exists.
+
+```yaml
+- uses: actions/checkout@v6
+  with:
+    ref: ${{ inputs.tag }}
+    fetch-depth: 0
+    persist-credentials: false
+- uses: nitra/actions/macos-app-release@<reviewed-commit>
+  with:
+    tag: ${{ inputs.tag }}
+    token: ${{ github.token }}
+    signing-identity: 'Developer ID Application: Example (TEAMID)'
+    notary-profile: my-profile
+```
+
 ## Sampo release PR auto-merge
 
 `sampo-release-automerge` is intended for a trusted `pull_request_target`
