@@ -206,13 +206,16 @@ Run the workflow on `opened`, `synchronize`, `reopened`, `labeled`, and
 
 `sampo` runs one reviewed Sampo build on macOS and Linux (ARM64 and x86_64) and
 verifies its SHA-256. The commit and digests live in `sampo/select.sh`, so
-callers do not repeat them. `sampo-release-automerge` rebuilds release PRs, so
-its caller must use the same Sampo commit. Pass registry credentials through
-`env` of the step. In pull requests, use `dry-run: 'true'`.
+callers do not repeat them. `sampo-release-automerge` reads the same file: pin
+both actions to the same commit of this repository, or the rebuilt release may
+differ. The build is upstream `sampo-github-action` 0.25.1 with changesets read
+in file name order. Pass registry credentials through `env` of the step. In pull requests, use `dry-run: 'true'`.
 
 `sampo-dispatch-release` starts publication workflows for packages whose
 `<package>-vX.Y.Z` tag points exactly at the checked-out commit; older releases
-are never dispatched again. Each workflow must accept a `tag` input. It needs a
+are never dispatched again. With `skip-released: 'true'` a rerun also skips a tag
+whose release is already published; use it only when the dispatched workflow
+creates the release itself. Each workflow must accept a `tag` input. It needs a
 full-history checkout and, for private repositories, `forgejo-configure-git-auth`.
 
 ```yaml
@@ -264,10 +267,9 @@ exact commit and requests a guarded fast-forward-only merge. It never uses
 `force_merge` or the server-side merge queue. Branch protection must enforce
 required statuses, dismiss stale approvals, and allow fast-forward-only merge.
 
-The action regenerates the release with upstream `sampo-github-action` 0.25.1,
-pinned by commit, installed through `cargo binstall` (compiled from source on
-runners without a prebuilt binary, such as ARM64). The workflow that creates the
-release PR must use the same Sampo version, or the trees may differ.
+The action regenerates the release with the Sampo build pinned in
+`sampo/select.sh`. The workflow that creates the release PR must use the `sampo`
+action at the same commit, or the trees may differ.
 
 The caller must provide registry authentication needed to regenerate the
 release and an explicit list of required CI contexts. A changed head or base, an

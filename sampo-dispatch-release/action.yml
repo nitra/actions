@@ -15,6 +15,10 @@ inputs:
     description: Branch whose workflow files are run.
     required: false
     default: main
+  skip-released:
+    description: Skip a tag that already has a published release. Use only when the dispatched workflow creates the release itself.
+    required: false
+    default: 'false'
   server-url:
     description: Forgejo server URL.
     required: false
@@ -35,6 +39,7 @@ runs:
         PACKAGES: ${{ inputs.packages }}
         WORKFLOWS: ${{ inputs.workflows }}
         REF: ${{ inputs.ref }}
+        SKIP_RELEASED: ${{ inputs.skip-released }}
         SERVER_URL: ${{ inputs.server-url }}
         REPOSITORY: ${{ inputs.repository }}
       run: sh "$ACTION_DIR/dispatch.sh"

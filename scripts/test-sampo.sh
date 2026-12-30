@@ -4,7 +4,9 @@ root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 commit="$(sed -n 's/^commit=//p' "$root/sampo/select.sh")"
-grep -Fq "sampo-github-action@$commit" "$root/sampo/action.yml"
+for action in sampo sampo-release-automerge; do
+  grep -Fq "sampo-github-action@$commit" "$root/$action/action.yml"
+done
 cat > "$tmp/uname" <<'EOF'
 #!/bin/sh
 case "$1" in -s) echo "$MOCK_OS" ;; -m) echo "$MOCK_ARCH" ;; esac

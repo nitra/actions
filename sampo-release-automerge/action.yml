@@ -36,11 +36,20 @@ runs:
         RELEASE_AUTHOR: ${{ inputs.release-author }}
         ACTION_DIR: ${{ github.action_path }}
       run: sh "$ACTION_DIR/metadata.sh"
-    - uses: bruits/sampo/crates/sampo-github-action@31967c39c4376576a6dd7ec11382227af254d02a # 0.25.1
+    - id: binary
+      shell: sh
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SERVER_URL: ${{ inputs.server-url }}
+      run: sh "$ACTION_DIR/../sampo/select.sh"
+    # Keep this commit equal to `commit` in sampo/select.sh; scripts/test-sampo.sh checks it.
+    - uses: vitaliytv/sampo/crates/sampo-github-action@fa9edfa79189c5a7c7b02f5f149dcf4955b45cd2
       env:
         SAMPO_RELEASE_BRANCH: main
       with:
         command: release
+        fork-binary-url: ${{ steps.binary.outputs.url }}
+        fork-binary-sha256: ${{ steps.binary.outputs.sha256 }}
     - shell: sh
       env:
         TOKEN: ${{ inputs.token }}

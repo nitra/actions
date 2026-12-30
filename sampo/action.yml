@@ -47,7 +47,7 @@ runs:
       run: sh "$ACTION_DIR/select.sh"
     # Keep this commit equal to `commit` in select.sh; scripts/test-sampo.sh checks it.
     - id: sampo
-      uses: vitaliytv/sampo/crates/sampo-github-action@6ab3723cb9bf72ed103ccba690c7d5ccab41f0a9
+      uses: vitaliytv/sampo/crates/sampo-github-action@fa9edfa79189c5a7c7b02f5f149dcf4955b45cd2
       env:
         GITHUB_API_URL: ${{ steps.binary.outputs.api-url }}
         SAMPO_RELEASE_BRANCH: ${{ inputs.base-branch }}
