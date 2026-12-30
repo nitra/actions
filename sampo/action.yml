@@ -1,0 +1,60 @@
+name: Run pinned Sampo
+description: Run the reviewed Sampo build for this runner, so its commit and SHA-256 are updated in one place.
+
+inputs:
+  command:
+    description: "Sampo operation: auto, release or publish."
+    required: false
+    default: auto
+  dry-run:
+    description: Simulate without changing files, tags or registries.
+    required: false
+    default: 'false'
+  create-github-release:
+    description: Create Forgejo releases for new tags; true, false or a comma-separated package list.
+    required: false
+    default: 'false'
+  token:
+    description: Short-lived Forgejo token; not needed for a dry run.
+    required: false
+    default: ''
+  server-url:
+    description: Forgejo server URL.
+    required: false
+    default: https://git.7n.ai
+  base-branch:
+    description: Branch that releases are prepared from.
+    required: false
+    default: main
+
+outputs:
+  released:
+    description: Whether Sampo prepared a release.
+    value: ${{ steps.sampo.outputs.released }}
+  published:
+    description: Whether Sampo pushed version tags or completed releases.
+    value: ${{ steps.sampo.outputs.published }}
+
+runs:
+  using: composite
+  steps:
+    - id: binary
+      name: Select the pinned Sampo binary
+      shell: sh
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SERVER_URL: ${{ inputs.server-url }}
+      run: sh "$ACTION_DIR/select.sh"
+    # Keep this commit equal to `commit` in select.sh; scripts/test-sampo.sh checks it.
+    - id: sampo
+      uses: vitaliytv/sampo/crates/sampo-github-action@6ab3723cb9bf72ed103ccba690c7d5ccab41f0a9
+      env:
+        GITHUB_API_URL: ${{ steps.binary.outputs.api-url }}
+        SAMPO_RELEASE_BRANCH: ${{ inputs.base-branch }}
+      with:
+        command: ${{ inputs.command }}
+        dry-run: ${{ inputs.dry-run }}
+        create-github-release: ${{ inputs.create-github-release }}
+        github-token: ${{ inputs.token }}
+        fork-binary-url: ${{ steps.binary.outputs.url }}
+        fork-binary-sha256: ${{ steps.binary.outputs.sha256 }}
